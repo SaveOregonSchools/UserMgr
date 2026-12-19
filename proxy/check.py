@@ -124,6 +124,11 @@ def start_nginx(stack, root, edge, ports, *, stateful=False):
         text = text.replace(f"{LOCAL}:{port}", f"{LOCAL}:{temporary}")
     (root / "site.conf").write_text(text)
     (root / "app.conf").write_bytes((HERE / "app.conf").read_bytes())
+    run_nginx(stack, root, edge)
+
+
+def run_nginx(stack, root, edge):
+    """Start a disposable gateway with the site's listeners and routes."""
     (root / "test.conf").write_text("""
         daemon off;
         master_process off;

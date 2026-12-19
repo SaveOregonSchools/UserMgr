@@ -30,13 +30,14 @@ For the [stateful Flask example](../docs/integration.md#run-the-reports-example)
 
 ## Test without changing your server
 
-Run the following from the project root on Linux with OpenSSL and Nginx available. The second check also requires the Python runtime dependencies in [requirements.txt](../requirements.txt).
+Run from the project root with OpenSSL and Nginx available. The second and third checks also require the Python runtime dependencies in [requirements.txt](../requirements.txt).
 
 ```sh
 python3 -m proxy.check
 python3 -m proxy.e2e
+python3 -m proxy.scoped
 ```
 
-Both tests run as an unprivileged user. They copy the configuration into a temporary directory, allocate loopback ports and use a temporary certificate trusted only during the test. Set `USERMGR_NGINX_BIN` to select an alternate Nginx executable. No system configuration, trust store or running service is modified.
+All three tests run as an unprivileged user. They copy the configuration into a temporary directory, allocate loopback ports and use a temporary certificate trusted only during the test. Set `USERMGR_NGINX_BIN` to select an alternate Nginx executable. No system configuration, trust store or running service is modified.
 
-The first check uses simulated services to validate routing, denied requests, upstream failure and header filtering. The second enables the Reports cookie rules and exercises Nginx, SQLCipher, MFA, sign-in, preferences, CSRF, role changes, protected downloads, independent revocation and logout. Repeat access checks with your actual applications before granting users access.
+The first check uses simulated services to validate routing, denied requests, upstream failure and header filtering. The second enables the Reports cookie rules and exercises Nginx, SQLCipher, MFA, sign-in, preferences, CSRF, role changes, protected downloads, independent revocation and logout. The third uses separate HTTPS ports to test registration after sign-in, deleted and rejected cookies, recovery and revocation. Repeat access checks with your actual applications before granting users access.

@@ -90,6 +90,7 @@ On Linux with Nginx, OpenSSL and the runtime requirements installed, run these w
 ```sh
 python -m proxy.check
 python -m proxy.e2e
+python -m proxy.scoped
 ```
 
-The first test checks the proxy configuration with stubs. The second exercises Nginx, SQLCipher, MFA, registration, app cookies and live revalidation over local HTTPS with one stateless test backend and the Flask Reports app.
+The first test checks the proxy configuration with stubs. The second exercises Nginx, SQLCipher, MFA, registration, app cookies and live revalidation over local HTTPS with one stateless test backend and the Flask Reports app. The third checks [launch recovery](docs/integration.md#launch-and-recovery-on-separate-ports) when a new app is added after login or a browser deletes or rejects a cookie.

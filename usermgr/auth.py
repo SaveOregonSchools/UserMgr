@@ -104,6 +104,8 @@ def complete(uid, name, subject):
     g.db.execute("DELETE FROM attempts WHERE subject=?", (subject,))
     g.db.execute("UPDATE users SET last_login=? WHERE id=?", (now(), uid))
     start_session(uid)
+    # Only a completed sign-in can distribute a new session to granted apps.
+    g.signed_in_uid = uid
     audit(g.db, name, "Signed in")
     app = request.form.get("app", "")
     if re.fullmatch("[a-z][a-z0-9-]{1,47}", app):
