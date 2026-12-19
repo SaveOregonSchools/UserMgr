@@ -1,0 +1,76 @@
+{% macro icon(key, size=20) -%}
+{% set paths = {
+  'grid': 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  'users': 'M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 3.5a4 4 0 0 1 0 7.5 M18 14a5 5 0 0 1 4 5v2',
+  'apps': 'M3 4h18v13H3z M8 21h8 M12 17v4 M3 8h18',
+  'audit': 'M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2',
+  'account': 'M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0 M15 10a3 3 0 1 1-6 0a3 3 0 1 1 6 0 M6 18.5a7 7 0 0 1 12 0',
+  'exit': 'M10 3H4v18h6 M9 12h12 M16 7l5 5-5 5',
+  'key': 'M14.5 15a6 6 0 1 0-5.5-5.5L2 16.5V22h5v-3h3v-3h3z M16 8h.1',
+  'plus': 'M5 12h14 M12 5v14', 'arrow': 'M5 12h14 M13 6l6 6-6 6',
+  'back': 'M19 12H5 M11 6l-6 6 6 6', 'open': 'M6 18L18 6 M7 6h11v11',
+  'lock': 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3'
+} %}
+<svg aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[key] }}"/></svg>
+{%- endmacro %}
+{% macro csrf() -%}<input type="hidden" name="csrf" value="{{ g.csrf }}">{%- endmacro %}
+{% macro logo() -%}
+<a class="brand" href="{{ url_for('apps.home') }}"><svg aria-hidden="true" width="36" height="36" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="12" fill="#78e5bb"/><path d="M11 11v11a9 9 0 0 0 18 0V11 M20 11v11" stroke="#093430" stroke-width="4" stroke-linecap="round"/></svg>UserMgr</a>
+{%- endmacro %}
+{% macro link(endpoint, name, symbol, section) -%}
+<a href="{{ url_for(endpoint) }}" {% if request.endpoint in section %}aria-current="page"{% endif %}>{{ icon(symbol) }}{{ name }}</a>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Access{% endblock %} · UserMgr</title>
+<link rel="icon" href="{{ url_for('static', filename='logo.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% if config.DEMO %}<div class="demo">Local demo · Temporary accounts and sample apps · Data disappears when you stop the server</div>{% endif %}
+{% if g.user %}
+<div class="shell">
+<aside>
+  {{ logo() }}
+  <nav aria-label="Workspace">
+    {{ link('apps.home','My apps','grid',['apps.home']) }}
+    {{ link('auth.account','My account','account',['auth.account']) }}
+    {% if g.user.manager %}
+      <div class="eyebrow">Administration</div>
+      {{ link('manage.users','Users','users',['manage.users','manage.edit']) }}
+      {{ link('apps.registry','App registry','apps',['apps.registry','apps.change']) }}
+      {{ link('manage.activity','Activity','audit',['manage.activity']) }}
+    {% endif %}
+  </nav>
+  <div class="profile">
+    <div class="who"><span class="avatar">{{ g.user.username[0]|upper }}</span>
+      <div><strong>{{ g.user.username }}</strong><small>{{ 'Manager' if g.user.manager else 'Member' }}</small></div>
+    </div>
+    <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf() }}<button class="signout">{{ icon('exit',18) }} Sign out</button></form>
+  </div>
+</aside>
+<main id="main">
+{% else %}
+<div class="entry">
+  <div class="welcome">
+    {{ logo() }}
+    <div class="pitch">
+      <svg aria-hidden="true" viewBox="0 0 320 158" fill="none">
+        <g stroke="#4c8881" stroke-width="1.5"><path d="M46 27h51q13 0 13 13v24q0 15 15 15h70q15 0 15 15v22q0 15 15 15h49M46 131h51q13 0 13-13V95q0-16 15-16h70q15 0 15-15V42q0-15 15-15h49"/></g>
+        <g fill="#174e4c" stroke="#538e81"><rect x="8" y="5" width="44" height="44" rx="11"/><rect x="8" y="109" width="44" height="44" rx="11"/><rect x="268" y="5" width="44" height="44" rx="11"/><rect x="268" y="109" width="44" height="44" rx="11"/></g>
+        <g stroke="#a9e2cf" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 35V21h6l3 3h7v11z M22 139h16M23 134v-5m7 5v-11m7 11v-8 M283 18h14v18h-14z M287 23h6m-6 5h6 M292 133l6 6"/><circle cx="288" cy="129" r="6.5"/></g>
+        <circle cx="160" cy="79" r="45" fill="#123d3c" stroke="#497f75"/><circle cx="160" cy="79" r="33" fill="#78e5bb"/><path d="M146 78l10 10 18-19" stroke="#0f3836" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <h2>One sign-in for all your apps.</h2>
+      <p>Open all your assigned applications from one place.</p>
+    </div>
+    <div class="footer">{{ icon('lock',16) }} Private workspace</div>
+  </div>
+  <main id="main">
+{% endif %}
+{% block body %}{% endblock %}
+</main></div>
+</body></html>

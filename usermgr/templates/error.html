@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Request stopped{% endblock %}
+{% block body %}
+<div class="stack narrow"><span class="appmark">{{ icon('lock') }}</span>
+<h1>{{ {401:'Verification failed',403:'Access denied',404:'Page not found',429:'Try again later',503:'Service unavailable'}.get(code,'Request stopped') }}</h1>
+<p>{{ message }}</p>
+<div class="actions">
+{% if request.endpoint in ['auth.login','auth.activate','auth.setup','auth.account','manage.edit','apps.registry'] %}
+<a class="button" href="{{ request.path }}">Try again</a>
+{% endif %}
+<a class="button secondary" href="{{ url_for('apps.home') }}">{{ 'My apps' if g.user else 'Continue' }}</a>
+</div></div>
+{% endblock %}

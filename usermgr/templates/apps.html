@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}App registry{% endblock %}
+{% block body %}
+<h1>App registry</h1>
+<p class="lede">Register each app here and configure its protected route in Nginx. Approval alone does not secure the app.</p>
+<div class="two">
+{% for method in ['token','manual'] %}
+<details class="card">
+  <summary>{{ 'Invite an app' if method=='token' else 'Add an app manually' }}</summary>
+  <p>{{ 'Generate a one-use token for the app’s registration function.' if method=='token' else 'Use this for apps without a registration function.' }}</p>
+  <form method="post" class="stack">
+    {{ csrf() }}<input type="hidden" name="method" value="{{ method }}">
+    {% if method=='manual' %}<label>Display name<input name="name" required maxlength="80" placeholder="Documents"></label>{% endif %}
+    <label>App ID<input name="app_id" required maxlength="48" placeholder="documents" pattern="[a-z][a-z0-9\-]{1,47}"></label>
+    <label>App path<input name="path" required placeholder="/documents/" maxlength="66"></label>
+    <button>{{ 'Create registration token' if method=='token' else 'Add for approval' }}</button>
+  </form>
+</details>
+{% endfor %}
+</div>
+<div class="row section"><h2>Applications <span class="count">{{ apps|length }}</span></h2></div>
+{% for app in apps %}
+<div class="card item">
+  <div class="row">
+    <div><strong>{{ app.name }}</strong><small>{{ app.id }} · {{ app.path }}</small></div>
+    <span class="badge {{ app.status }}">{{ 'Expired' if app.status=='invited' and app.expires<=now else app.status|capitalize }}</span>
+  </div>
+  <div class="row">
+    {% if app.status=='invited' %}<small>Token expires {{ app.expires|stamp }}</small>
+    {% else %}<small>{{ app.members }} assigned · Last proxy check {{ app.last_check|stamp }}</small>{% endif %}
+    <form class="actions" action="{{ url_for('apps.change', app_id=app.id) }}" method="post">
+      {{ csrf() }}
+      {% if app.status in ['pending','invited'] %}<button name="action" value="cancel" class="secondary">Cancel</button>{% endif %}
+      {% if app.status=='pending' %}<button name="action" value="approve">Approve</button>
+      {% elif app.status=='active' %}<button name="action" value="disable" class="secondary">Disable</button>
+      {% elif app.status=='disabled' %}<button name="action" value="enable">Restore access</button>{% endif %}
+    </form>
+  </div>
+</div>
+{% else %}<div class="card empty">{{ icon('apps',32) }}<h2>No registered apps</h2><p>Choose an option above to register your first app.</p></div>{% endfor %}
+{% if apps %}<p class="note">The last check records a request from the proxy, including denials. Verify route coverage independently. Disabled apps retain assignments.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block body %}
+<div class="row">
+  <h1>Users</h1>
+  <a class="button" href="{{ url_for('manage.edit') }}">{{ icon('plus',17) }} New user</a>
+</div>
+<p class="lede">Create accounts, assign app roles and manage sign-in access.</p>
+<form class="search">
+  <input name="q" type="search" placeholder="Find by username" aria-label="Find by username" value="{{ q }}" maxlength="80">
+  <button class="secondary">Search</button>
+  {% if q %}<a href="{{ url_for('manage.users') }}">Clear</a>{% endif %}
+</form>
+<div class="table accounts">
+<table>
+<thead><tr><th>Username</th><th>Status</th><th>Apps</th><th>Last sign-in</th><th></th></tr></thead>
+<tbody>
+{% for user in users %}
+<tr>
+  <td><a href="{{ url_for('manage.edit', uid=user.id) }}">{{ user.username }}</a>{% if user.manager %}<small>Manager</small>{% endif %}</td>
+  <td>{% if not user.enabled %}<span class="badge">Disabled</span>
+      {% elif user.enrolled %}<span class="badge active">Active</span>
+      {% elif user.expires and user.expires<=now %}<span class="badge">Expired code</span>
+      {% else %}<span class="badge pending">Setup pending</span>{% endif %}</td>
+  <td data-label="Apps">{{ user.assigned }}</td><td data-label="Last sign-in">{{ user.last_login|stamp }}</td>
+  <td><a aria-label="Edit {{ user.username }}" href="{{ url_for('manage.edit', uid=user.id) }}">Edit {{ icon('arrow',15) }}</a></td>
+</tr>
+{% else %}<tr><td colspan="5">No matching accounts.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% endblock %}

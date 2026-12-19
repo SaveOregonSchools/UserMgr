@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Finish setup{% endblock %}
+{% block body %}
+<h1>Finish setup</h1>
+<p>For <strong>{{ g.setup.username }}</strong>, scan this QR code with your authenticator app. Finish within 10 minutes.</p>
+<img class="qr" alt="Authenticator enrollment QR code" src="data:image/png;base64,{{ qr }}">
+<details class="manual"><summary>Enter a setup key manually</summary><code id="factor">{{ g.setup.setup_secret }}</code></details>
+<form method="post" class="stack">
+  {{ csrf() }}
+  {% include "password.html" %}
+  {% include "otp.html" %}
+  <button>Activate and sign in {{ icon('arrow',18) }}</button>
+</form>
+{% endblock %}

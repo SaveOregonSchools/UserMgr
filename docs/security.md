@@ -1,0 +1,33 @@
+# How UserMgr protects accounts
+
+## Data at rest
+
+The production default is `/var/lib/usermgr/users.db` on local storage. [SQLCipher](https://www.zetetic.net/sqlcipher/design/) encrypts database pages using AES-256 and authenticates them. Usernames, stable random UUIDs, passphrase hashes, authenticator seeds, setup state, app registrations, grants, session records, attempt counters and audit events are inside that database. UserMgr uses memory for SQLite temporary storage and refuses to start with an absent or unreadable store.
+
+`keygen` writes 32 random bytes. The application supplies the [raw key](https://www.zetetic.net/sqlcipher/sqlcipher-api/) through the driver's key API. On Linux the default deployment keeps the source key at `/etc/usermgr/usermgr.key`, under a root-only directory. [systemd credentials](https://man7.org/linux/man-pages/man5/systemd.exec.5.html) deliver a protected copy to the service. Environment settings contain paths and the expected origin. They never need the key bytes. Keep a separately protected recovery copy.
+
+Encryption protects a database copied without its key. The source key file itself contains the raw key. Anyone who can read both files or control the running service can access the data, including MFA seeds. Protect the host, swap, core dumps, administrator accounts and backups accordingly. Use disk encryption or a hardware-backed key service for whole-machine theft risk. A full machine image can contain both files. Protect it as sensitively as the live server.
+
+## Authentication
+
+- Usernames are lowercase. Store only the identity fields the apps need. There is no email delivery, address book, external QR generator, third-party login service or browser analytics.
+- Passphrases are normalized to NFC and hashed with uniquely salted Argon2id using 64 MiB, three iterations and parallelism two. They are never displayed or reversibly stored. The algorithm and cost follow the [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Use a password manager. The local predictable-password filter is limited and does not query an external breach database.
+- All accounts require a passphrase and an authenticator app. Verification accepts six-digit TOTP codes within one 30-second step of the server clock. Once a time step succeeds it cannot be reused. Keep clocks synchronized. TOTP can be phished. This release has no passkey support. See [OWASP multifactor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+- Enrollment and registration secrets have 256 bits of randomness. Only their SHA-256 digests persist. Redemption is transactional. The limited setup session cannot launch apps. Treat an unused setup code as a credential and verify the recipient independently before issuing a replacement.
+- A 15-minute window limits outstanding failures to eight per account and flow, with 80 outstanding failures per source. If the proxy presents the same source address for every client, widespread failures can temporarily block sign-in for other people. Unknown accounts also trigger password hashing.
+- Manager promotion and recovery require the server console. Web managers can reset ordinary accounts, which is a powerful privilege. Keep manager accounts to a minimum and verify the owner of an existing account before promoting it.
+
+## Sessions and the proxy
+
+Session identifiers are random and opaque. They rotate at enrollment, sign-in and passphrase change. Only digests are stored server-side. A session expires after 12 hours or approximately 30 minutes idle, with activity sampled once per minute. Protected forms require the exact HTTPS origin and a token bound to the browser cookie. See the [OWASP session management guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+
+UserMgr sets host-only cookies with `Secure`, `HttpOnly` and `SameSite=Lax`. The delivery scope depends on configuration.
+
+- **Default.** One `__Host-usermgr` cookie covers `/`. Every HTTPS path on that hostname can receive it. A script on any sibling path at the same origin can interact with UserMgr as the signed-in user. Only host mutually trusted apps on a shared origin.
+- **Separate HTTPS ports.** With [`USERMGR_APP_PORTS`](operations.md#optional-separate-https-ports), UserMgr sets `__Secure-usermgr` at `/usermgr/`. After successful authentication it also sets the same opaque value at each configured app path. Logout expires the scoped copies. A cookie at an app's path grants no permission on its own. Every request still requires an active grant.
+
+Browsers distinguish ports under the [same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origin_policy), but [cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) can travel to matching paths on **any HTTPS port** on the hostname. A path limits ordinary delivery without isolating untrusted services. Use trusted listeners only, reject unexpected paths on each listener, and filter cookies in both directions. Keep untrusted code, uploads and active document previews isolated from the manager.
+
+The proxy uses [Nginx authorization subrequests](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html). Each check revalidates the account, session, registered path, app state and grant. The sample proxy strips browser cookies before forwarding requests to the application backends and overwrites identity headers. Restrict each backend to its trusted proxy and keep the internal check private. An app registration token cannot open an application or access user accounts. Review [the proxy configuration](../proxy/README.md) before first sign-in.
+
+Revocation blocks subsequent requests. It cannot erase downloaded documents or end a stream already in progress. Long-running apps need additional checks. The audit log is local, has no automatic deletion schedule and is editable by a privileged operator. It is not a tamper-proof archive. Protect its backups and review retention and disk use.

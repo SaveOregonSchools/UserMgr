@@ -1,0 +1,36 @@
+[Unit]
+Description=UserMgr private authentication service
+After=network.target
+
+[Service]
+User=usermgr
+Group=usermgr
+WorkingDirectory=/opt/usermgr
+EnvironmentFile=/etc/usermgr/service.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=usermgr.key:/etc/usermgr/usermgr.key
+StateDirectory=usermgr
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/usermgr/.venv/bin/gunicorn --bind 127.0.0.1:5190 --workers 2 --threads 4 --umask 0077 --limit-request-field_size 8190 --timeout 30 --no-control-socket 'usermgr:create_app()'
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ person.username if person else 'New user' }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('manage.users') }}">{{ icon('back',16) }} Users</a>
+<h1>{{ person.username if person else 'New user' }}</h1>
+{% if person %}<p class="lede">{{ 'Manager' if person.manager else 'Member' }} · {{ 'Enabled' if person.enabled else 'Disabled' }} · <code>{{ person.id }}</code></p>
+{% else %}<p class="lede">Give the new user their one-time setup code after saving.</p>{% endif %}
+<form class="card stack" method="post">
+  {{ csrf() }}
+  {% if person %}<input type="hidden" name="version" value="{{ person.version }}">
+  {% else %}<label class="narrow">Username<input name="username" minlength="2" maxlength="80" required autocomplete="off" autocapitalize="none"><small>Use 2–80 characters. Usernames are stored in lowercase.</small></label>{% endif %}
+  <div><h2>Application access</h2><p>Check each app to grant access. An app’s Admin role applies only within that app.</p></div>
+  {% for app in apps %}
+  <div class="row grant">
+    <label class="check"><input type="checkbox" name="grant" value="{{ app.id }}" {% if app.role %}checked{% endif %}><span>{{ app.name }}<small>{{ app.path }}{{ ' · Disabled' if app.status=='disabled' }}</small></span></label>
+    <select aria-label="{{ app.name }} role" name="role_{{ app.id }}"><option>User</option><option {% if app.role=='Admin' %}selected{% endif %}>Admin</option></select>
+  </div>
+  {% else %}<p>No approved apps. <a href="{{ url_for('apps.registry') }}">Visit the app registry</a></p>{% endfor %}
+  <div class="actions"><button name="action" value="save">{{ 'Save access' if person else 'Create user' }}</button><a class="button secondary" href="{{ url_for('manage.users') }}">Cancel</a></div>
+</form>
+{% if person %}
+<section class="card stack section">
+  <h2>Account controls</h2>
+  <form method="post" class="actions">
+    {{ csrf() }}<input type="hidden" name="version" value="{{ person.version }}">
+    <button class="secondary" name="action" value="revoke">End all sessions</button>
+    {% if not person.manager %}<button class="secondary" name="action" value="{{ 'disable' if person.enabled else 'enable' }}">{{ 'Disable user' if person.enabled else 'Enable user' }}</button>{% endif %}
+  </form>
+  {% if person.manager %}
+  <small>Manager recovery and privilege changes require the server console.</small>
+  {% elif person.enabled %}
+  <details><summary>Reset credentials</summary>
+    <p>This signs the user out and replaces their passphrase, authenticator and any setup code. Verify their identity before sharing a new code.</p>
+    <form method="post">{{ csrf() }}<input type="hidden" name="version" value="{{ person.version }}"><button class="danger" name="action" value="reset">Reset and issue a setup code</button></form>
+  </details>
+  {% else %}<small>Enabling restores the existing app assignments. If setup was incomplete, issue a new setup code after enabling.</small>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Activate account' if activate else 'Sign in' }}{% endblock %}
+{% block body %}
+<h1>{{ 'Activate account' if activate else 'Sign in' }}</h1>
+<p class="lede">{{ 'Enter the setup code from your administrator.' if activate else 'Use your UserMgr account to continue.' }}</p>
+<form method="post" class="stack">
+  {{ csrf() }}
+  <label>Username<input name="username" required autofocus autocomplete="username" maxlength="80" autocapitalize="none"></label>
+  {% if activate %}
+    <label>One-time setup code<input type="password" name="code" required autocomplete="off" maxlength="60"></label>
+  {% else %}
+    <input type="hidden" name="app" value="{{ app_id }}">
+    <label>Passphrase<input name="password" type="password" required autocomplete="current-password" maxlength="256"></label>
+    {% include "otp.html" %}
+  {% endif %}
+  <button>{{ 'Continue' if activate else 'Sign in' }} {{ icon('arrow',18) }}</button>
+</form>
+{% if activate %}<a class="below" href="{{ url_for('auth.login') }}">Back to sign in</a>
+{% else %}<a class="below" href="{{ url_for('auth.activate') }}">Have a setup code? Activate account</a>{% endif %}
+{% endblock %}

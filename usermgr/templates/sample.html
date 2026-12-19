@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Sample app{% endblock %}
+{% block body %}
+<h1>Sample application</h1>
+<p class="lede">You opened this page with your UserMgr session.</p>
+<div class="card stack">
+<h2>{{ app_id|title }}</h2>
+<p>{{ g.user.username }} signed in with the {{ role }} role.</p>
+<p>This sample app uses only temporary demo data.</p>
+<div><a href="{{ url_for('apps.home') }}" class="button">Return to my apps</a></div>
+</div>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}My apps{% endblock %}
+{% block body %}
+<h1>My apps</h1><p class="lede">Welcome, {{ g.user.username }}. Open an application with your current sign-in.</p>
+{% if apps %}
+<div class="tiles">
+{% for app in apps %}
+<a class="card tile" href="{{ url_for('apps.launch', app_id=app.id) }}">
+  <div class="row"><span class="appmark">{{ icon('apps',24) }}</span>{{ icon('open') }}</div>
+  <h2>{{ app.name }}</h2><small>{{ app.role }} access</small>
+</a>
+{% endfor %}
+</div>
+{% else %}
+<div class="card empty">
+<span class="appmark">{{ icon('grid',24) }}</span>
+<h2>No assigned apps yet</h2>
+{% if g.user.manager %}
+<p>Register an app, approve it and assign access to your account under Users.</p>
+<a href="{{ url_for('apps.registry') }}" class="button">Open app registry {{ icon('arrow',16) }}</a>
+{% else %}<p>Ask a manager to assign your applications.</p>{% endif %}
+</div>
+{% endif %}
+{% if g.user.manager %}
+<h2 class="section">Administration</h2>
+<div class="tiles">
+{% for route, title, symbol, summary in [('manage.users','Users','users','Create accounts and assign access.'),('apps.registry','App registry','apps','Register and approve applications.'),('manage.activity','Activity','audit','Review sign-ins and access changes.')] %}
+<a class="card shortcut" href="{{ url_for(route) }}">{{ icon(symbol,23) }}<div><strong>{{ title }}</strong><small>{{ summary }}</small></div></a>
+{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block body %}
+<h1>Activity</h1><p class="lede">Sign-in events and administrative changes, newest first. Failed attempts use a reference in place of the typed username.</p>
+<div class="table events"><table>
+<thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Target</th></tr></thead>
+<tbody>{% for row in events %}
+<tr><td>{{ row.at|stamp }}</td><td data-label="Actor">{{ row.actor }}</td><td data-label="Event">{{ row.event }}</td><td data-label="Target">{{ row.target or '—' }}</td></tr>
+{% endfor %}</tbody>
+</table></div>
+{% if more %}<a class="below" href="{{ url_for('manage.activity',before=events[-1].event_id) }}">Older events {{ icon('arrow',16) }}</a>{% endif %}
+{% endblock %}
