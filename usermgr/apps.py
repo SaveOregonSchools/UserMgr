@@ -196,6 +196,7 @@ def launch(app_id):
             return render_template_string(
                 """<!doctype html>
                 <html lang="en"><head><meta charset="utf-8">
+                <link rel="icon" href="{{ url_for('static', filename='logo.svg') }}" type="image/svg+xml">
                 <meta http-equiv="refresh" content="0;url={{ target }}">
                 <meta name="viewport" content="width=device-width,initial-scale=1">
                 <title>Opening application · UserMgr</title></head>

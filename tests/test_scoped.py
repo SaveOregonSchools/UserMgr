@@ -166,6 +166,8 @@ def test_scoped_sso_and_revocation(signed_in, store):
         and "form-action 'self'" in handoff.headers["Content-Security-Policy"]
     )
     assert f'content="0;url=https://{HOST}:9441/documents/"' in handoff.text
+    assert 'rel="icon" href="/usermgr/static/logo.svg"' in handoff.text
+    assert client.get("/usermgr/static/logo.svg").mimetype == "image/svg+xml"
     assert f'href="https://{HOST}:9441/documents/"' in handoff.text
     for app_id, path in (("documents", "/documents/"), ("reports", "/reports/")):
         assert cookie(client, path).value == session
