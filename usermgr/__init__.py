@@ -4,7 +4,6 @@ import json
 import os
 import re
 import secrets
-from contextlib import closing
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -49,7 +48,7 @@ def _app_ports(raw, manager_port):
 
 
 def create_app(store=None, origin=None):
-    from . import apps, auth, manage
+    from . import apps, auth, manage, recheck
 
     store = store or Store.configured()
     origin = (origin or os.getenv("USERMGR_ORIGIN", "")).rstrip("/").lower()
@@ -63,8 +62,8 @@ def create_app(store=None, origin=None):
         raise Problem("Invalid port.")
     ports = _app_ports(os.getenv("USERMGR_APP_PORTS"), manager_port or 443)
     cookie_name = SCOPED_COOKIE if ports else COOKIE
-    with closing(store.open()):
-        pass
+    hashes = recheck.parse_hashes(os.getenv("USERMGR_RECHECK_HASHES"))
+    store.prepare_app_sessions()
     app = Flask(__name__, static_url_path="/usermgr/static")
     app.config.update(
         MAX_CONTENT_LENGTH=16384,
@@ -72,6 +71,7 @@ def create_app(store=None, origin=None):
         MAX_FORM_PARTS=100,
         ORIGIN=origin,
         APP_PORTS=ports,
+        RECHECK_HASHES=hashes,
         DEMO=False,
     )
     for bp in (auth.bp, manage.bp, apps.bp):
@@ -95,7 +95,9 @@ def create_app(store=None, origin=None):
             abort(403)
         if request.endpoint in (None, "static"):
             return
-        if request.endpoint == "apps.register":
+        if request.endpoint == "apps.revalidate":
+            recheck.authenticate_service()
+        elif request.endpoint == "apps.register":
             if request.headers.get("Origin"):
                 abort(403)
         elif request.endpoint != "apps.health":
@@ -121,7 +123,7 @@ def create_app(store=None, origin=None):
             g.db = store.open()
         except (Problem, OSError) as exc:
             return db_error(exc)
-        if request.endpoint == "apps.health":
+        if request.endpoint in ("apps.health", "apps.revalidate"):
             return
         # Serialize validation, privilege changes and token consumption together.
         g.db.execute("BEGIN IMMEDIATE")

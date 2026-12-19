@@ -67,6 +67,7 @@ class MockManager(Example):
             self.send_header("X-UserMgr-Id", "verified")
             self.send_header("X-UserMgr-App", app)
             self.send_header("X-UserMgr-Role", "User")
+            self.send_header("X-UserMgr-Session", "verified-session")
             self.end_headers()
 
 
@@ -84,7 +85,7 @@ def serve(stack, server):
     return server.server_port
 
 
-def start_nginx(stack, root, edge, ports):
+def certificate(stack, root):
     cert = root / "fullchain.pem"
     subprocess.run(
         [
@@ -109,7 +110,13 @@ def start_nginx(stack, root, edge, ports):
         stderr=subprocess.PIPE,
     )
     stack.enter_context(patch.dict(os.environ, SSL_CERT_FILE=str(cert)))
+
+
+def start_nginx(stack, root, edge, ports, *, stateful=False):
     text = (HERE / "site.conf").read_text()
+    if stateful:
+        text = text.replace("# proxy_set_header Cookie", "proxy_set_header Cookie")
+        text = text.replace("# add_header Set-Cookie", "add_header Set-Cookie")
     text = text.replace("listen 443 ssl;", f"listen {LOCAL}:{edge} ssl;")
     text = text.replace(f"server_name {HOST};", f"server_name {LOCAL};")
     text = text.replace(HOST, f"{LOCAL}:{edge}").replace("/etc/nginx/usermgr/", "")
@@ -150,21 +157,25 @@ def start_nginx(stack, root, edge, ports):
 
 
 @contextmanager
-def gateway(manager_factory):
+def gateway(manager_factory, *, reports_factory=None):
     if not __debug__:
         raise SystemExit("Run this test without Python optimization.")
     with ExitStack() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        certificate(stack, root)
         with socket.socket() as sock:
             sock.bind((LOCAL, 0))
             edge = sock.getsockname()[1]
             origin = f"https://{LOCAL}:{edge}"
             ports = {5190: serve(stack, manager_factory(origin))}
             for app, port in EXAMPLES.items():
+                if app == "reports" and reports_factory:
+                    ports[port] = serve(stack, reports_factory(origin))
+                    continue
                 upstream = HTTPServer((LOCAL, 0), Example)
                 upstream.target = app
                 ports[port] = serve(stack, upstream)
-        start_nginx(stack, root, edge, ports)
+        start_nginx(stack, root, edge, ports, stateful=bool(reports_factory))
         context = ssl.create_default_context()
 
         def request(path, status, headers=None, body=None):
@@ -192,6 +203,7 @@ def main():
             "X-UserMgr-Id": "invalid",
             "X-UserMgr-App": "invalid",
             "X-UserMgr-Role": "Admin",
+            "X-UserMgr-Session": "invalid",
             "X-Forwarded-Proto": "http",
             "X-Original-URI": "/invalid/",
         }
@@ -217,6 +229,7 @@ def main():
             assert (target, uri, body) == (app, "/items", "{}")
             assert forwarded["x-usermgr-id"] == "verified"
             assert forwarded["x-usermgr-app"] == app and forwarded["x-usermgr-role"] == "User"
+            assert forwarded["x-usermgr-session"] == "verified-session"
             assert "cookie" not in forwarded and "authorization" not in forwarded
             assert "Set-Cookie" not in headers and "no-store" in headers["Cache-Control"]
         print("TLS routing, access checks and header filtering passed.")

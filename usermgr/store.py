@@ -41,6 +41,29 @@ CREATE TABLE attempts (at INTEGER NOT NULL, subject TEXT NOT NULL, source TEXT N
 CREATE INDEX attempts_at ON attempts(at);
 PRAGMA user_version=1;
 """
+
+# Additive extension to version 1. Both old and new servers enforce foreign
+# keys, including when replacing a grant. Deletion must be irreversible even
+# if exactly the same membership is restored before the next check.
+APP_SESSIONS = """
+CREATE TABLE IF NOT EXISTS app_sessions (
+    session_digest TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    handle TEXT UNIQUE NOT NULL,
+    PRIMARY KEY(session_digest, app_id),
+    FOREIGN KEY(user_id, app_id) REFERENCES grants(user_id, app_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS grant_sessions ON app_sessions(app_id, user_id);
+CREATE TRIGGER IF NOT EXISTS reset_role_sessions AFTER UPDATE OF role ON grants
+WHEN OLD.role != NEW.role BEGIN
+    DELETE FROM app_sessions WHERE app_id=OLD.app_id AND user_id=OLD.user_id;
+END;
+CREATE TRIGGER IF NOT EXISTS reset_app_sessions AFTER UPDATE OF status ON apps
+WHEN NEW.status != 'active' BEGIN
+    DELETE FROM app_sessions WHERE app_id=OLD.id;
+END;
+"""
 ENROLL_TTL = 24 * 3600
 
 
@@ -143,10 +166,15 @@ class Store:
         name = username(name)
         new_file(self.path)
         with closing(self.open(init=True)) as db, db:
-            db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APP_SESSIONS)
             user_id, code = create_user(db, name, manager=True)
             audit(db, "console", "Initialized manager", name)
             return user_id, code
+
+    def prepare_app_sessions(self):
+        """Install the optional tables on existing databases, once per server startup."""
+        with closing(self.open()) as db, db:
+            db.executescript("BEGIN IMMEDIATE;\n" + APP_SESSIONS)
 
     @contextmanager
     def transaction(self):

@@ -181,6 +181,13 @@ def setup():
     return complete(g.setup["id"], name, subject)
 
 
+@bp.get("/signout")
+def confirm_signout():
+    if not g.user:
+        return redirect(url_for("auth.login"), 303)
+    return render_template("signout.html")
+
+
 @bp.post("/logout")
 def logout():
     if g.user:

@@ -66,6 +66,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("keygen").add_argument("path", type=Path)
+    recheck = commands.add_parser("recheck-key", help="Create an app's revalidation key")
+    recheck.add_argument("app_id")
+    recheck.add_argument("path", type=Path)
     for command in ("init", "recover", "promote", "demote"):
         commands.add_parser(command).add_argument("username")
     commands.add_parser("check")
@@ -82,6 +85,11 @@ def main():
         if args.command == "keygen":
             keygen(args.path)
             print("Created a new database key. Store a separate protected recovery copy.")
+            return
+        if args.command == "recheck-key":
+            from .recheck import issue_key
+
+            print(issue_key(args.app_id, args.path))
             return
         store = Store.configured()
         if args.command == "check":

@@ -1,8 +1,12 @@
+import ast
 import io
 import json
 import secrets
 import ssl
 import sys
+from dataclasses import replace
+from http.client import BadStatusLine
+from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -158,3 +162,133 @@ def test_identity_requires_all_trusted_fields_and_exact_app(role):
         {"X-UserMgr-App": "reports, other"},
     ]:
         assert client.trusted_identity({**headers, **update}, "reports") is None
+
+
+def test_single_file_client_parses_on_python_310():
+    source = Path(client.__file__).read_text(encoding="utf-8")
+    ast.parse(source, feature_version=(3, 10))
+
+
+@pytest.fixture
+def identity():
+    return client.SessionIdentity(str(uuid4()), "Admin", "reports", secrets.token_urlsafe(32))
+
+
+def test_session_checks_all_fields_and_preserves_stateless_clients(identity):
+    headers = {
+        "X-UserMgr-Id": identity.user_id,
+        "X-UserMgr-App": identity.app_id,
+        "X-UserMgr-Role": identity.role,
+        "x-usermgr-session": identity.session_id,
+    }
+    assert client.trusted_session(headers, "reports") == identity
+    assert client.trusted_session(headers, "other") is None
+    assert client.trusted_identity(headers, "reports") == client.Identity(
+        identity.user_id, "Admin", "reports"
+    )
+    for key in headers:
+        incomplete = headers.copy()
+        del incomplete[key]
+        assert client.trusted_session(incomplete, "reports") is None
+        duplicate = {**headers, key.upper(): headers[key]}
+        assert client.trusted_session(duplicate, "reports") is None
+    for bad in [
+        "",
+        None,
+        identity.session_id.encode(),
+        identity.session_id[:-1],
+        identity.session_id + "\n",
+        identity.session_id + ", fake",
+        "!" * 43,
+    ]:
+        assert client.trusted_session({**headers, "x-usermgr-session": bad}, "reports") is None
+
+
+def test_revalidation_contract_and_no_cached_success(connection, identity):
+    key = secrets.token_urlsafe(32)
+    checker = client.Revalidator(ORIGIN, "reports", key)
+    assert key not in repr(checker)
+    conn = connection.return_value
+    response = conn.getresponse.return_value
+    response.status = 204
+    response.getheader.return_value = "active"
+    assert checker.is_active(identity)
+    args, kwargs = connection.call_args
+    assert args == ("example.test", 9440)
+    assert 0 < kwargs["timeout"] <= 3
+    assert kwargs["context"].check_hostname
+    assert kwargs["context"].verify_mode == ssl.CERT_REQUIRED
+    method, path, body, headers = conn.request.call_args.args
+    assert (method, path) == ("POST", "/usermgr/api/revalidate")
+    assert headers == {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    assert json.loads(body) == {
+        "user_id": identity.user_id,
+        "app_id": "reports",
+        "role": "Admin",
+        "session_id": identity.session_id,
+    }
+    response.getheader.assert_called_once_with("X-UserMgr-Result")
+    response.status = 403
+    assert not checker.is_active(identity)
+    assert conn.request.call_count == conn.close.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "status,result",
+    [
+        (200, "active"),
+        (204, None),
+        (204, "Active"),
+        (204, "active, active"),
+        (204, "inactive"),
+        (307, "active"),
+        (401, "active"),
+        (403, "active"),
+        (503, "active"),
+    ],
+)
+def test_revalidation_denies_redirects_and_unexpected_responses(
+    connection, identity, status, result
+):
+    conn = connection.return_value
+    response = conn.getresponse.return_value
+    response.status = status
+    response.getheader.return_value = result
+    assert not client.Revalidator(ORIGIN, "reports", TOKEN).is_active(identity)
+    connection.assert_called_once()
+    conn.request.assert_called_once()
+    conn.close.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [ssl.SSLCertVerificationError, TimeoutError, BadStatusLine])
+def test_revalidation_denies_on_transport_failure(connection, identity, failure, capsys):
+    conn = connection.return_value
+    conn.getresponse.side_effect = failure(TOKEN)
+    assert not client.Revalidator(ORIGIN, "reports", TOKEN).is_active(identity)
+    conn.request.assert_called_once()
+    conn.close.assert_called_once()
+    assert capsys.readouterr() == ("", "")
+
+
+def test_revalidation_rejects_untrusted_configuration_or_identity_locally(connection, identity):
+    for origin, app_id, key in [
+        ("http://example.test", "reports", TOKEN),
+        (ORIGIN + "/path", "reports", TOKEN),
+        (ORIGIN, "Reports", TOKEN),
+        (ORIGIN, "reports", TOKEN + "\r\n"),
+        (ORIGIN, "reports", ""),
+    ]:
+        with pytest.raises(ValueError) as exc:
+            client.Revalidator(origin, app_id, key)
+        assert TOKEN not in str(exc.value)
+    checker = client.Revalidator(ORIGIN, "reports", TOKEN)
+    for invalid in [
+        None,
+        client.Identity(identity.user_id, "Admin", "reports"),
+        replace(identity, user_id="fake"),
+        replace(identity, role="Manager"),
+        replace(identity, app_id="documents"),
+        replace(identity, session_id="fake"),
+    ]:
+        assert not checker.is_active(invalid)
+    connection.assert_not_called()

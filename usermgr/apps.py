@@ -17,6 +17,7 @@ from flask import (
 )
 
 from .auth import manager_required
+from .recheck import active_path, session_handle, valid_app_id
 from .store import Problem, audit, digest, now
 
 bp = Blueprint("apps", __name__)
@@ -51,7 +52,7 @@ def app_name(name):
 
 
 def reserve(db, app_id, path, name=None):
-    if not re.fullmatch("[a-z][a-z0-9-]{1,47}", app_id) or app_id in {"usermgr", "internal"}:
+    if not valid_app_id(app_id):
         raise Problem(
             "Use 2–48 lowercase letters, digits or hyphens. Start with a letter and avoid reserved IDs."
         )
@@ -225,8 +226,21 @@ def check(app_id):
     return (
         "",
         204,
-        {"X-UserMgr-Id": g.user["id"], "X-UserMgr-App": app_id, "X-UserMgr-Role": access["role"]},
+        {
+            "X-UserMgr-Id": g.user["id"],
+            "X-UserMgr-App": app_id,
+            "X-UserMgr-Role": access["role"],
+            "X-UserMgr-Session": session_handle(app_id),
+        },
     )
+
+
+@bp.post("/usermgr/api/revalidate", provide_automatic_options=False)
+def revalidate():
+    path = active_path()
+    if not path or not configured(path):
+        abort(403)
+    return "", 204, {"X-UserMgr-Result": "active"}
 
 
 @bp.get("/usermgr/health")

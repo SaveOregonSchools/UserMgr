@@ -2,7 +2,7 @@
 
 UserMgr is a self-hosted account manager and single sign-on service for web apps on one HTTPS hostname. Each person signs in with a passphrase and authenticator, then sees the applications assigned to them. Managers create accounts, assign per-app roles, approve registrations, reset credentials and end sessions.
 
-Apps can register through an HTTPS API or a manager can add them manually. A reverse proxy checks access on every protected request. Apps that need to distinguish users can read a stable user ID and role from the trusted proxy.
+Apps can register through an HTTPS API or a manager can add them manually. A reverse proxy checks access on every protected request. Apps can distinguish people and individual logins, enforce roles and check continued access during long operations.
 
 [Sign-in screen](docs/screens/login.png) · [My apps](docs/screens/home.png) · [App registry](docs/screens/registry.png) · [User assignments](docs/screens/new-user.png)
 
@@ -47,7 +47,9 @@ The demo simulates both apps inside UserMgr. The Linux end-to-end test below exe
 
 ## Register from an application
 
-The Python client [usermgr_client.py](usermgr_client.py) uses the standard library. Call `register_app` once from a trusted setup process. Keep the origin in operator-controlled configuration and supply the registration token privately. The [example](examples/register_app.py) shows both registration and request-time identity checks.
+The [standalone Python client](usermgr_client.py) requires Python 3.10 or newer and has no runtime dependencies. Run `python -m pip install .` from the checkout to install just the client in an application's environment, or copy the single module. The server still uses Python 3.14. The [integration guide](docs/integration.md) walks through a [working Flask app](examples/flask_app.py) with personal preferences and an Admin-only CSV download.
+
+Call `register_app` once from a trusted setup process. Keep the origin under operator control and supply the registration token privately. This [short example](examples/register_app.py) shows registration and request-time identity checks.
 
 For example, invite the ID `reports` at `/reports/`. Replace the placeholder origin with your UserMgr URL and use the hidden token prompt.
 
@@ -57,7 +59,7 @@ python -m usermgr_client --origin https://manager.example.invalid --app-id repor
 
 Other languages can send `POST /usermgr/api/register` with `Content-Type: application/json` and `Authorization: Bearer <one-time-token>` over verified HTTPS. The exact JSON fields are `app_id`, `name` and `path`. A successful response returns HTTP 201 with those fields and `"status": "pending"`. After a lost response, check the registry before retrying. Never ship a persistent registration credential to the app.
 
-Nginx checks each request with UserMgr. On success it replaces incoming identity headers with `X-UserMgr-Id` (a stable UUID), `X-UserMgr-App` (the registered ID) and `X-UserMgr-Role` (`User` or `Admin`). The application must accept traffic only from the proxy, verify its own app ID and enforce record ownership and sensitive actions. Revocation takes effect on the next request.
+Nginx checks each request with UserMgr. On success it replaces incoming identity headers with `X-UserMgr-Id` (a stable UUID), `X-UserMgr-App` (the registered ID), `X-UserMgr-Role` (`User` or `Admin`) and `X-UserMgr-Session` (a per-app login identifier). Accept traffic only from the proxy, verify the expected app ID and enforce record ownership and sensitive actions. Revocation takes effect on the next request or explicit [server-side recheck](docs/integration.md#check-long-running-work).
 
 The sample configuration uses one trusted HTTPS origin. For separate HTTPS ports on the same hostname, see [port and cookie configuration](docs/operations.md#optional-separate-https-ports). This service does not implement cross-domain OpenID Connect or SAML.
 
@@ -90,4 +92,4 @@ python -m proxy.check
 python -m proxy.e2e
 ```
 
-The first test checks the proxy configuration with stubs. The second exercises Nginx, SQLCipher, MFA and the registration client over local HTTPS with two simulated applications.
+The first test checks the proxy configuration with stubs. The second exercises Nginx, SQLCipher, MFA, registration, app cookies and live revalidation over local HTTPS with one stateless test backend and the Flask Reports app.

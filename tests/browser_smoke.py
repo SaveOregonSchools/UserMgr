@@ -98,7 +98,10 @@ def check(browser, code, screenshots):
     page.get_by_role("button", name="Sign in").click()
     page.get_by_role("heading", name="Sample application").wait_for()
     assert page.url == ORIGIN + "/documents/"
-    click("Sign out")
+    page.goto(ORIGIN + "/usermgr/signout")
+    page.get_by_role("heading", name="Sign out of UserMgr?").wait_for()
+    page.locator("main").get_by_role("button", name="Sign out").click()
+    page.get_by_role("heading", name="Sign in").wait_for()
     assert not errors, errors
     context.close()
 

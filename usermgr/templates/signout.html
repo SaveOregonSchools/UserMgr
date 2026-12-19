@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Sign out{% endblock %}
+{% block body %}
+<h1>Sign out of UserMgr?</h1>
+<p class="lede">This ends your session as <strong>{{ g.user.username }}</strong> in all connected apps in this browser.</p>
+<form class="card stack" method="post" action="{{ url_for('auth.logout') }}">
+  {{ csrf() }}
+  <button>Sign out</button>
+  <a href="{{ url_for('apps.home') }}">Cancel and return to My apps</a>
+</form>
+{% endblock %}
