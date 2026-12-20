@@ -7,11 +7,13 @@ import secrets
 import sys
 from contextlib import closing
 
+import pyotp
 import pytest
 
 from usermgr import COOKIE, create_app
 from usermgr.__main__ import check, main
 from usermgr.apps import reserve
+from usermgr.auth import hasher
 from usermgr.recheck import parse_hashes
 from usermgr.store import SCHEMA, Problem, Store, create_user, digest, keygen, new_file, now
 from usermgr_client import Identity, trusted_identity, trusted_session
@@ -68,10 +70,15 @@ def test_upgrade_preserves_existing_sessions_and_legacy_clients(tmp_path, monkey
     store = Store(tmp_path / "data" / "users.db", key)
     new_file(store.path)
     raw = secrets.token_urlsafe(32)
+    password, factor = secrets.token_urlsafe(24), pyotp.random_base32()
     with closing(store.open(init=True)) as db, db:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='app_sessions'").fetchone()
         uid, _ = create_user(db, "example")
+        db.execute(
+            "UPDATE users SET password=?,factor=?,invitation=NULL,expires=NULL",
+            (hasher.hash(password), factor),
+        )
         reserve(db, "reports", "/reports/", "Reports")
         db.execute("UPDATE apps SET status='active'")
         db.execute("INSERT INTO grants VALUES(?,'reports','User')", (uid,))
@@ -109,3 +116,13 @@ def test_upgrade_preserves_existing_sessions_and_legacy_clients(tmp_path, monkey
         assert db.execute("SELECT count(*) FROM app_sessions").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM grants").fetchone()[0] == 1
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+    # Even a regular user's original authenticator remains mandatory until they opt out.
+    login = "/usermgr/login"
+    page = client.get(login, base_url=ORIGIN)
+    token = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+    form = {"csrf": token, "username": "example", "password": password}
+    options = {"base_url": ORIGIN, "headers": {"Origin": ORIGIN}}
+    assert client.post(login, data=form, **options).status_code == 401
+    form["otp"] = pyotp.TOTP(factor).now()
+    assert client.post(login, data=form, **options).status_code == 303

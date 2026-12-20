@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% set heading = 'Set up two-step verification' if qr else 'Turn off two-step verification' %}
+{% block title %}{{ heading }}{% endblock %}
+{% block body %}
+<a class="back" href="{{ url_for('auth.account') }}">{{ icon('back',16) }} My account</a>
+<h1>{{ heading }}</h1>
+<p class="lede">Changing this setting signs you out on other devices.</p>
+<form method="post" class="card stack narrow">
+  {{ csrf() }}
+  {% if qr %}
+    <div>
+      <p>Scan this QR code with your authenticator app. Enter your passphrase and the new code within 10 minutes.</p>
+      {% include "qr.html" %}
+    </div>
+  {% else %}
+    <p>You’ll sign in with your passphrase alone. Enter your passphrase and a fresh authenticator code to confirm.</p>
+  {% endif %}
+  <label>Current passphrase<input name="current" type="password" autocomplete="current-password" required maxlength="256"></label>
+  {% include "otp.html" %}
+  <div class="actions">
+    {% if qr %}
+      <button name="action" value="enable">Turn on two-step verification</button>
+    {% else %}
+      <button name="action" value="disable" class="danger">Turn off two-step verification</button>
+    {% endif %}
+    <button class="secondary" name="action" value="cancel" formnovalidate>Cancel</button>
+  </div>
+</form>
+{% endblock %}

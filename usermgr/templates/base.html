@@ -37,7 +37,7 @@
   {{ logo() }}
   <nav aria-label="Workspace">
     {{ link('apps.home','My apps','grid',['apps.home']) }}
-    {{ link('auth.account','My account','account',['auth.account']) }}
+    {{ link('auth.account','My account','account',['auth.account','auth.two_step']) }}
     {% if g.user.manager %}
       <div class="eyebrow">Administration</div>
       {{ link('manage.users','Users','users',['manage.users','manage.edit']) }}

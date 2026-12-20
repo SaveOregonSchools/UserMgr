@@ -1,4 +1,5 @@
 import re
+import secrets
 import sqlite3
 from contextlib import closing
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from usermgr.store import Problem, Store, digest, keygen, now
 HOST = "test.example"
 ORIGIN = "https://" + HOST
 PREFIX = "/usermgr"
+TWO_STEP = "/account/two-step"
 PASSWORD = "Disposable test passphrase 78! Only"
 
 
@@ -34,7 +36,7 @@ def secret(response):
     return re.search(r'<code class="secret">([^<]+)', response.text)[1]
 
 
-def enroll(client, name, invitation):
+def begin_setup(client, name, invitation):
     assert client.get(PREFIX + "/activate").status_code == 200
     before = cookie(client)
     assert post(client, "/activate", username=name, code=invitation).status_code == 303
@@ -42,6 +44,16 @@ def enroll(client, name, invitation):
     assert before != during
     assert client.get(PREFIX + "/users").status_code == 303
     setup = client.get(PREFIX + "/setup")
+    assert setup.status_code == 200
+    return setup
+
+
+def enroll(client, name, invitation):
+    setup = begin_setup(client, name, invitation)
+    during = cookie(client)
+    if b"data:image/png;base64" not in setup.data:
+        assert "/usermgr/setup?two_step=1" in setup.text
+        setup = client.get(PREFIX + "/setup?two_step=1")
     assert setup.status_code == 200 and b"data:image/png;base64" in setup.data
     factor = re.search(r'id="factor">([^<]+)', setup.text)[1]
     assert (
@@ -150,6 +162,7 @@ def test_enrollment_expires_and_cannot_be_replayed(site):
     other = site.app.test_client()
     other.get(PREFIX + "/activate")
     assert post(other, "/activate", username="operator", code=code).status_code == 401
+    assert post(client, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 401
     assert post(client, "/setup", otp="x", password=PASSWORD, repeat=PASSWORD).status_code == 401
     with site.store.transaction() as db:
         factor = db.execute("SELECT setup_secret FROM sessions").fetchone()[0]
@@ -222,6 +235,143 @@ def test_rate_limits_persist_across_sessions(site):
     with site.store.transaction() as db:
         db.execute("UPDATE attempts SET at=0")
     assert post(browser, "/activate", username="operator", code=site.invitation).status_code == 303
+
+
+@pytest.fixture
+def pending_member(site):
+    enroll(site.client, "operator", site.invitation)
+    with site.store.transaction() as db:
+        reserve(db, "reports", "/reports/", "Reports")
+        reserve(db, "documents", "/documents/", "Documents")
+        db.execute("UPDATE apps SET status='active' WHERE id='reports'")
+        db.execute("UPDATE apps SET status='disabled' WHERE id='documents'")
+    invite = secret(post(site.client, "/users/new", username="member", grant="reports"))
+    member = site.app.test_client()
+    setup = begin_setup(member, "member", invite)
+    assert b"data:image/png;base64" not in setup.data
+    with site.store.transaction() as db:
+        uid = db.execute("SELECT id FROM users WHERE username='member'").fetchone()[0]
+    return member, uid
+
+
+def test_passphrase_only_login_and_change(site, pending_member):
+    member, uid = pending_member
+    fields = {"password": PASSWORD, "repeat": PASSWORD}
+    assert post(member, "/setup", **fields, otp="invalid").status_code == 401
+    assert post(member, "/setup?two_step=1", **fields, otp="").status_code == 401
+    assert post(member, "/setup", **fields).status_code == 303
+    with site.store.transaction() as db:
+        user = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        assert not user["factor"] and user["last_step"] is None
+    other = site.app.test_client()
+    other.get(PREFIX + "/login")
+    assert post(other, "/login", username="member", password="wrong").status_code == 401
+    login = post(other, "/login", username="member", password=PASSWORD, app="reports")
+    assert login.location == PREFIX + "/launch/reports"
+    assert other.get(login.location).location == "/reports/"
+    assert other.get(PREFIX + "/users").status_code == 403
+    fresh = PASSWORD + " updated"
+    update = {"action": "password", "password": fresh, "repeat": fresh}
+    assert post(member, "/account", **update, current="wrong").status_code == 401
+    assert post(member, "/account", **update, current=PASSWORD).status_code == 303
+    assert other.get(PREFIX + "/").location == PREFIX + "/login"
+    assert post(other, "/login", username="member", password=PASSWORD).status_code == 401
+    assert post(other, "/login", username="member", password=fresh, otp="").status_code == 303
+
+
+def test_passphrase_only_promotions_are_rejected_atomically(site, pending_member):
+    member, uid = pending_member
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    with pytest.raises(Problem):
+        change(site.store, "promote", "member")
+    result = post(
+        site.client,
+        "/users/" + uid,
+        action="save",
+        version=2,
+        grant=["documents", "reports"],
+        role_reports="Admin",
+    )
+    assert result.status_code == 400
+    with site.store.transaction() as db:
+        row = db.execute("SELECT manager,version FROM users WHERE id=?", (uid,)).fetchone()
+        assert tuple(row) == (0, 2)
+        grants = db.execute("SELECT app_id,role FROM grants WHERE user_id=?", (uid,)).fetchall()
+        assert dict(grants) == {"reports": "User"}
+    assert member.get(PREFIX + "/launch/reports").location == "/reports/"
+
+
+def test_new_admin_grant_during_setup_requires_codes_even_after_reset(site, pending_member):
+    member, uid = pending_member
+    edit = "/users/" + uid
+    # The form was opened before Admin was granted on a different, disabled app.
+    changed = post(
+        site.client,
+        edit,
+        action="save",
+        version=1,
+        grant=["reports", "documents"],
+        role_documents="Admin",
+    )
+    assert changed.status_code == 303
+    fields = {"password": PASSWORD, "repeat": PASSWORD}
+    assert post(member, "/setup", **fields).status_code == 401
+    setup = member.get(PREFIX + "/setup")
+    factor = re.search(r'id="factor">([^<]+)', setup.text)[1]
+    assert post(member, "/setup", **fields, otp=pyotp.TOTP(factor).now()).status_code == 303
+    assert (
+        post(member, "/account", **fields, action="password", current=PASSWORD).status_code == 401
+    )
+    other = site.app.test_client()
+    other.get(PREFIX + "/login")
+    login = post(other, "/login", username="member", password=PASSWORD, app="reports")
+    assert login.status_code == 401
+    invite = secret(post(site.client, edit, action="reset", version=3))
+    setup = begin_setup(member, "member", invite)
+    assert b"data:image/png;base64" in setup.data
+    assert post(member, "/setup", **fields, otp="").status_code == 401
+
+
+@pytest.mark.parametrize("promotion", ["manager", "app_admin"])
+def test_passphrase_only_sessions_fail_closed_on_unexpected_promotion(
+    site, pending_member, promotion
+):
+    member, uid = pending_member
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    route = "/internal/check/reports"
+    headers = {"X-Original-URI": "/reports/"}
+    allowed = member.get(route, headers=headers)
+    assert allowed.status_code == 204
+    identity = {
+        "user_id": uid,
+        "role": "User",
+        "app_id": "reports",
+        "session_id": allowed.headers["X-UserMgr-Session"],
+    }
+    key = secrets.token_urlsafe(32)
+    site.app.config["RECHECK_HASHES"] = {"reports": digest(key)}
+    service = site.app.test_client(use_cookies=False)
+
+    def revalidate():
+        return service.post(
+            PREFIX + "/api/revalidate",
+            json=identity,
+            headers={"Authorization": "Bearer " + key},
+        ).status_code
+
+    assert revalidate() == 204
+    # Simulate a grant made outside the UI. The Reports grant itself never changes.
+    with site.store.transaction() as db:
+        if promotion == "manager":
+            db.execute("UPDATE users SET manager=1 WHERE id=?", (uid,))
+        else:
+            db.execute("INSERT INTO grants VALUES(?,'documents','Admin')", (uid,))
+    assert revalidate() == 403
+    assert member.get(route, headers=headers).status_code in (401, 403)
+    assert member.get(PREFIX + "/").location == PREFIX + "/login"
+    other = site.app.test_client()
+    other.get(PREFIX + "/login")
+    assert post(other, "/login", username="member", password=PASSWORD).status_code == 401
 
 
 def test_grants_reset_and_disable(site):
@@ -310,3 +460,154 @@ def test_missing_store_denies_access_and_readiness(site):
 def test_auth_check_only_accepts_get(site):
     for method in ("OPTIONS", "HEAD", "POST"):
         assert site.client.open("/internal/check/reports", method=method).status_code == 403
+
+
+def start_two_step(client):
+    assert post(client, "/account", action="start_2fa").location == PREFIX + TWO_STEP
+    page = client.get(PREFIX + TWO_STEP)
+    return pyotp.TOTP(re.search(r'id="factor">([^<]+)', page.text)[1])
+
+
+def test_optional_two_step_changes_reauthenticate_and_rotate_sessions(
+    site, pending_member, monkeypatch
+):
+    member, uid = pending_member
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    other = site.app.test_client()
+    other.get(PREFIX + "/login")
+    login = {"username": "member", "password": PASSWORD}
+    assert post(other, "/login", **login).status_code == 303
+    before = cookie(member)
+    at = now()
+    monkeypatch.setattr(auth, "now", lambda: at)
+    totp = start_two_step(member)
+    code = totp.at(at)
+    # The QR secret never travels back in the submitted form or between sessions.
+    assert other.get(PREFIX + TWO_STEP).status_code == 409
+    assert post(other, TWO_STEP, action="enable", current=PASSWORD, otp=code).status_code == 409
+    assert post(member, TWO_STEP, action="enable", current="wrong", otp=code).status_code == 401
+    assert post(member, TWO_STEP, action="enable", current=PASSWORD).status_code == 401
+    assert (
+        post(member, TWO_STEP, action="enable", current=PASSWORD, otp=code).location
+        == PREFIX + "/account"
+    )
+    enabled = cookie(member)
+    assert enabled != before
+    assert other.get(PREFIX + "/").location == PREFIX + "/login"
+    assert post(other, "/login", **login).status_code == 401
+    assert post(other, "/login", **login, otp=code).status_code == 401
+    assert post(member, "/account", action="start_2fa").status_code == 403
+    assert totp.secret not in member.get(PREFIX + TWO_STEP).text
+    at += 30
+    assert post(other, "/login", **login, otp=totp.at(at)).status_code == 303
+    assert (
+        post(member, TWO_STEP, action="disable", current=PASSWORD, otp=totp.at(at)).status_code
+        == 401
+    )
+    at += 30
+    assert (
+        post(member, TWO_STEP, action="disable", current="wrong", otp=totp.at(at)).status_code
+        == 401
+    )
+    assert (
+        post(member, TWO_STEP, action="disable", current=PASSWORD, otp=totp.at(at)).status_code
+        == 303
+    )
+    assert cookie(member) != enabled
+    assert other.get(PREFIX + "/").location == PREFIX + "/login"
+    assert post(other, "/login", **login).status_code == 303
+    with site.store.transaction() as db:
+        row = db.execute("SELECT factor,last_step FROM users WHERE id=?", (uid,)).fetchone()
+        assert tuple(row) == ("", None)
+        assert not db.execute("SELECT 1 FROM pending_factors").fetchone()
+    activity = site.client.get(PREFIX + "/audit").text
+    assert (
+        "Enabled two-step verification" in activity and "Disabled two-step verification" in activity
+    )
+    assert totp.secret not in activity and PASSWORD not in activity
+
+
+def test_pending_authenticator_expires_and_can_be_canceled(site, pending_member):
+    member, _ = pending_member
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    first = start_two_step(member)
+    assert post(member, TWO_STEP, action="cancel").location == PREFIX + "/account"
+    assert (
+        post(member, TWO_STEP, action="enable", current=PASSWORD, otp=first.now()).status_code
+        == 409
+    )
+    second = start_two_step(member)
+    assert second.secret != first.secret
+    with site.store.transaction() as db:
+        db.execute("UPDATE pending_factors SET expires=?", (now(),))
+    assert member.get(PREFIX + TWO_STEP).status_code == 409
+    assert (
+        post(member, TWO_STEP, action="enable", current=PASSWORD, otp=second.now()).status_code
+        == 409
+    )
+    assert member.get(PREFIX + "/launch/reports").location == "/reports/"
+    assert post(member, "/logout").status_code == 303
+    with site.store.transaction() as db:
+        assert not db.execute("SELECT 1 FROM pending_factors").fetchone()
+
+
+def test_cannot_turn_off_until_last_admin_grant_removed(site, pending_member):
+    member, uid = pending_member
+    setup = "/setup?two_step=1"
+    fields = {"password": PASSWORD, "repeat": PASSWORD}
+    assert post(member, setup, **fields).status_code == 401
+    page = member.get(PREFIX + setup)
+    totp = pyotp.TOTP(re.search(r'id="factor">([^<]+)', page.text)[1])
+    assert post(member, setup, **fields, otp=totp.now()).status_code == 303
+    assert member.get(PREFIX + TWO_STEP).status_code == 200
+
+    # Change roles after the user opened the confirmation page.
+    def save(version, reports, documents):
+        result = post(
+            site.client,
+            "/users/" + uid,
+            action="save",
+            version=version,
+            grant=["reports", "documents"],
+            role_reports=reports,
+            role_documents=documents,
+        )
+        assert result.status_code == 303
+
+    def disable():
+        return post(member, TWO_STEP, action="disable", current=PASSWORD, otp=totp.at(now() + 30))
+
+    save(2, "Admin", "Admin")
+    assert member.get(PREFIX + TWO_STEP).status_code == 403
+    assert disable().status_code == 403
+    save(3, "User", "Admin")
+    assert disable().status_code == 403
+    save(4, "User", "User")
+    assert "Turn off two-step verification" in member.get(PREFIX + "/account").text
+    assert disable().status_code == 303
+
+
+def test_manager_cannot_remove_authenticator_even_with_valid_credentials(site):
+    manager = site.client
+    totp = pyotp.TOTP(enroll(manager, "operator", site.invitation))
+    assert manager.get(PREFIX + TWO_STEP).status_code == 403
+    code = totp.at(now() + 30)
+    assert post(manager, TWO_STEP, action="disable", current=PASSWORD, otp=code).status_code == 403
+    assert post(manager, "/account", action="start_2fa").status_code == 403
+    assert manager.get(PREFIX + "/users").status_code == 200
+
+
+def test_head_only_displays_account_forms(site, pending_member):
+    member, uid = pending_member
+    for path in ("/login", "/activate"):
+        assert site.app.test_client().head(PREFIX + path).status_code == 200
+    for path in ("/users/new", "/users/" + uid):
+        assert site.client.head(PREFIX + path).status_code == 200
+    assert member.head(PREFIX + "/setup").status_code == 200
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    assert member.head(PREFIX + "/account").status_code == 200
+    start_two_step(member)
+    assert member.head(PREFIX + TWO_STEP).status_code == 200
+    with site.store.transaction() as db:
+        assert not db.execute("SELECT 1 FROM attempts").fetchone()
+        assert db.execute("SELECT factor FROM users WHERE id=?", (uid,)).fetchone()[0] == ""

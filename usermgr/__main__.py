@@ -23,10 +23,12 @@ def change(store, command, name):
             return code
         if command == "promote" and not row["password"]:
             raise Problem("Complete enrollment before granting manager rights.")
+        if command == "promote" and not row["factor"]:
+            raise Problem("Ask this user to turn on two-step verification in My account first.")
         if command == "demote" and row["manager"]:
             other = db.execute(
                 """SELECT 1 FROM users WHERE manager AND enabled
-                                AND password IS NOT NULL AND id!=?""",
+                                AND factor!='' AND id!=?""",
                 (row["id"],),
             ).fetchone()
             if not other:

@@ -11,7 +11,7 @@
   {% else %}
     <input type="hidden" name="app" value="{{ app_id }}">
     <label>Passphrase<input name="password" type="password" required autocomplete="current-password" maxlength="256"></label>
-    {% include "otp.html" %}
+    {% with optional=true %}{% include "otp.html" %}{% endwith %}
   {% endif %}
   <button>{{ 'Continue' if activate else 'Sign in' }} {{ icon('arrow',18) }}</button>
 </form>

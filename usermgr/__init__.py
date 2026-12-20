@@ -63,7 +63,7 @@ def create_app(store=None, origin=None):
     ports = _app_ports(os.getenv("USERMGR_APP_PORTS"), manager_port or 443)
     cookie_name = SCOPED_COOKIE if ports else COOKIE
     hashes = recheck.parse_hashes(os.getenv("USERMGR_RECHECK_HASHES"))
-    store.prepare_app_sessions()
+    store.prepare_extensions()
     app = Flask(__name__, static_url_path="/usermgr/static")
     app.config.update(
         MAX_CONTENT_LENGTH=16384,
@@ -133,16 +133,20 @@ def create_app(store=None, origin=None):
         at = now()
         row = g.db.execute(
             """
-            SELECT u.id,u.username,u.manager,s.setup_secret,s.seen,s.expires
-            FROM sessions s JOIN users u ON u.id=s.user_id
+            SELECT u.*,s.setup_secret,s.seen,s.expires
+            FROM sessions s JOIN account_policy u ON u.id=s.user_id
             WHERE s.digest=? AND u.enabled AND s.expires>? AND s.seen>?
         """,
             (g.session_id, at, at - IDLE),
         ).fetchone()
         if row:
-            if row["setup_secret"]:
+            if row["setup_secret"] and not row["enrolled"]:
                 g.setup = row
-            else:
+            elif (
+                row["setup_secret"] is None
+                and row["enrolled"]
+                and (row["has_otp"] or not row["requires_otp"])
+            ):
                 g.user = row
                 if row["seen"] <= at - 60:
                     g.db.execute("UPDATE sessions SET seen=? WHERE digest=?", (at, g.session_id))
