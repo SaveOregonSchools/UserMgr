@@ -2,13 +2,18 @@
 {% block title %}Finish setup{% endblock %}
 {% block body %}
 <h1>Finish setup</h1>
-<p>For <strong>{{ g.setup.username }}</strong>, scan this QR code with your authenticator app. Finish within 10 minutes.</p>
-<img class="qr" alt="Authenticator enrollment QR code" src="data:image/png;base64,{{ qr }}">
-<details class="manual"><summary>Enter a setup key manually</summary><code id="factor">{{ g.setup.setup_secret }}</code></details>
+<p class="lede">Finish setting up <strong>{{ g.setup.username }}</strong> within 10 minutes.</p>
+{% if qr %}
+  <p>{% if g.setup.requires_otp %}Your role requires two-step verification. {% endif %}Scan this QR code with your authenticator app.</p>
+  {% include "qr.html" %}
+  {% if not g.setup.requires_otp %}<p class="lede"><a href="{{ url_for('auth.setup') }}">Use a passphrase only</a></p>{% endif %}
+{% else %}
+  <p class="lede">You can sign in with just a passphrase. Add <a href="{{ url_for('auth.setup', two_step=1) }}">two-step verification</a> now or later in My account.</p>
+{% endif %}
 <form method="post" class="stack">
   {{ csrf() }}
   {% include "password.html" %}
-  {% include "otp.html" %}
+  {% if qr %}{% include "otp.html" %}{% endif %}
   <button>Activate and sign in {{ icon('arrow',18) }}</button>
 </form>
 {% endblock %}

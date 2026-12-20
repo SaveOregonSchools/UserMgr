@@ -104,11 +104,12 @@ def active_path():
         """
         SELECT a.path FROM app_sessions b
         JOIN sessions s ON s.digest=b.session_digest AND s.user_id=b.user_id
-        JOIN users u ON u.id=b.user_id
+        JOIN account_policy u ON u.id=b.user_id
         JOIN apps a ON a.id=b.app_id
         JOIN grants r ON r.app_id=b.app_id AND r.user_id=b.user_id
         WHERE b.handle=:session_id AND b.app_id=:app_id AND b.user_id=:user_id
           AND r.role=:role AND u.enabled AND a.status='active'
+          AND u.enrolled AND (u.has_otp OR NOT u.requires_otp)
           AND s.setup_secret IS NULL AND s.expires>:at AND s.seen>:idle
         """,
         {**g.recheck, "at": at, "idle": at - IDLE},

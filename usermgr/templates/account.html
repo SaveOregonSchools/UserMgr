@@ -7,13 +7,21 @@
   <h2>Change passphrase</h2>
   <label>Current passphrase<input name="current" type="password" autocomplete="current-password" required></label>
   {% include "password.html" %}
-  {% include "otp.html" %}
-  <small>Use a fresh code. Changing your passphrase signs out other devices.</small>
+  {% if g.user.has_otp %}{% include "otp.html" %}{% endif %}
+  <small>{% if g.user.has_otp %}Use a fresh code. {% endif %}Changing your passphrase signs out other devices.</small>
   <button name="action" value="password">Update passphrase</button>
 </form>
 <div class="card stack">
   <h2>Sign-in security</h2>
-  <p>Two-step verification is on. If you lose your authenticator, ask your administrator to reset your account.</p>
+  {% if g.user.has_otp %}
+    <p><strong>Two-step verification is on.</strong> {% if g.user.requires_otp %}Your role requires it. {% endif %}If you lose your authenticator, ask your administrator to reset your account.</p>
+    {% if not g.user.requires_otp %}
+      <a href="{{ url_for('auth.two_step') }}">Turn off two-step verification</a>
+    {% endif %}
+  {% else %}
+    <p><strong>Two-step verification is off.</strong> You can add a six-digit code from an authenticator app to each sign-in.</p>
+    <form method="post">{{ csrf() }}<button name="action" value="start_2fa">Set up two-step verification</button></form>
+  {% endif %}
   <p>Sessions end after 30 minutes of inactivity or 12 hours from sign-in.</p>
   <form method="post">{{ csrf() }}<button name="action" class="secondary" value="signout">{{ icon('exit',18) }} Sign out everywhere</button></form>
 </div></div>

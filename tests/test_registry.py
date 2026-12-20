@@ -32,6 +32,7 @@ def registry(tmp_path):
     cookie = secrets.token_urlsafe(32)
     at = now()
     with store.transaction() as db:
+        db.execute("UPDATE users SET password='set',factor='set',invitation=NULL,expires=NULL")
         db.execute(
             "INSERT INTO sessions(digest,user_id,created,seen,expires) VALUES(?,?,?,?,?)",
             (digest(cookie), uid, at, at, at + 3600),

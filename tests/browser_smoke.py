@@ -34,18 +34,28 @@ def check(browser, code, screenshots):
     def fill(field, value):
         page.locator(f'input[name="{field}"]').fill(value)
 
-    def enroll(name, token):
+    def enroll(name, token, *, two_step=True):
         fill("username", name)
         fill("code", token)
         click("Continue")
         password = secrets.token_urlsafe(25)
-        factor = page.locator("#factor").text_content()
         fill("password", password)
         fill("repeat", password)
-        fill("otp", pyotp.TOTP(factor).now())
+        factor = None
+        if two_step:
+            factor = page.locator("#factor").text_content()
+            fill("otp", pyotp.TOTP(factor).now())
+        else:
+            assert page.locator("#factor, input[name=otp]").count() == 0
         click("Activate and sign in")
         page.get_by_role("heading", name="My apps").wait_for()
         return password, factor
+
+    def check_required():
+        click("My account")
+        page.get_by_role("heading", name="My account").wait_for()
+        assert page.locator("input[name=otp][required]").count() == 1
+        assert page.get_by_text("Turn off two-step verification", exact=True).count() == 0
 
     page.goto(ORIGIN + "/usermgr/")
     save("login")
@@ -55,6 +65,7 @@ def check(browser, code, screenshots):
     for name in ("Documents", "Reports"):
         click(name)
         click("Return to my apps")
+    check_required()
     click("App registry")
     click("Add an app manually")
     page.locator("details[open] input[name=name]").fill("Calendar")
@@ -79,6 +90,12 @@ def check(browser, code, screenshots):
     save("edit-mobile")
     click("Activity")
     save("activity-mobile")
+    click("Users")
+    click("New user")
+    fill("username", "reader")
+    page.locator("input[value=reports]").check()
+    click("Create user")
+    reader_invite = page.locator(".secret").text_content()
     click("Sign out")
     save("login-mobile")
     click("Have a setup code? Activate account")
@@ -88,7 +105,7 @@ def check(browser, code, screenshots):
     assert page.get_by_text("App registry").count() == 0
     save("member-mobile")
     click("Documents")
-    click("My account")
+    check_required()
     click("Sign out everywhere")
     page.get_by_role("heading", name="Sign in").wait_for()
     page.goto(ORIGIN + "/usermgr/launch/documents")
@@ -102,6 +119,27 @@ def check(browser, code, screenshots):
     page.get_by_role("heading", name="Sign out of UserMgr?").wait_for()
     page.locator("main").get_by_role("button", name="Sign out").click()
     page.get_by_role("heading", name="Sign in").wait_for()
+
+    click("Have a setup code? Activate account")
+    password, _ = enroll("reader", reader_invite, two_step=False)
+    click("Sign out")
+    fill("username", "reader")
+    fill("password", password)
+    page.get_by_role("button", name="Sign in").click()
+    page.get_by_text("User access", exact=True).wait_for()
+    click("My account")
+    assert page.locator("input[name=otp]").count() == 0
+    save("account-mobile")
+    click("Set up two-step verification")
+    totp = pyotp.TOTP(page.locator("#factor").text_content())
+    fill("current", password)
+    fill("otp", totp.now())
+    page.get_by_role("button", name="Turn on two-step verification").click()
+    click("Turn off two-step verification")
+    fill("current", password)
+    fill("otp", totp.at(int(time.time()) + 30))
+    page.get_by_role("button", name="Turn off two-step verification").click()
+    page.get_by_text("Set up two-step verification", exact=True).wait_for()
     assert not errors, errors
     context.close()
 

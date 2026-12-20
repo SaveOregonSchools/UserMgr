@@ -17,6 +17,8 @@ CREATE TABLE users (
     id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, manager INTEGER NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1, password TEXT, factor TEXT, last_step INTEGER,
     invitation TEXT UNIQUE, expires INTEGER, last_login INTEGER, version INTEGER NOT NULL DEFAULT 1,
+    -- Version 1 reserves NULL for pending setup. An empty factor means
+    -- the user finished setup with just a passphrase.
     CHECK ((password IS NULL) = (factor IS NULL))
 );
 CREATE TABLE sessions (
@@ -45,7 +47,19 @@ PRAGMA user_version=1;
 # Additive extension to version 1. Both old and new servers enforce foreign
 # keys, including when replacing a grant. Deletion must be irreversible even
 # if exactly the same membership is restored before the next check.
-APP_SESSIONS = """
+EXTENSIONS = """
+-- Evaluate all assignments, even if the app is temporarily disabled.
+CREATE VIEW IF NOT EXISTS account_policy AS
+SELECT id, username, manager, enabled, version, password IS NOT NULL AS enrolled,
+       coalesce(factor, '') != '' AS has_otp,
+       manager OR EXISTS (
+           SELECT 1 FROM grants WHERE user_id=u.id AND role='Admin'
+       ) AS requires_otp
+FROM users u;
+CREATE TABLE IF NOT EXISTS pending_factors (
+    session_digest TEXT PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE,
+    secret TEXT NOT NULL, expires INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_sessions (
     session_digest TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
     user_id TEXT NOT NULL,
@@ -180,15 +194,15 @@ class Store:
         name = username(name)
         new_file(self.path)
         with closing(self.open(init=True)) as db, db:
-            db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + APP_SESSIONS)
+            db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + EXTENSIONS)
             user_id, code = create_user(db, name, manager=True)
             audit(db, "console", "Initialized manager", name)
             return user_id, code
 
-    def prepare_app_sessions(self):
-        """Install the optional tables on existing databases, once per server startup."""
+    def prepare_extensions(self):
+        """Install additive schema changes on existing databases at startup."""
         with closing(self.open()) as db, db:
-            db.executescript("BEGIN IMMEDIATE;\n" + APP_SESSIONS)
+            db.executescript("BEGIN IMMEDIATE;\n" + EXTENSIONS)
 
     @contextmanager
     def transaction(self):

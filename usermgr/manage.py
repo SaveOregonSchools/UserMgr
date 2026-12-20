@@ -35,6 +35,15 @@ def save_grants(uid, name):
     if not set(selected) <= available:
         raise Problem("Check the list of registered apps and try again.")
     desired = {key: request.form.get("role_" + key, "User") for key in selected}
+    if (
+        "Admin" in desired.values()
+        and g.db.execute(
+            "SELECT 1 FROM account_policy WHERE id=? AND enrolled AND NOT has_otp", (uid,)
+        ).fetchone()
+    ):
+        raise Problem(
+            "Ask this user to turn on two-step verification in My account before granting Admin."
+        )
     for key, role in desired.items():
         if role not in ("User", "Admin"):
             abort(400)
@@ -46,20 +55,23 @@ def save_grants(uid, name):
         audit(g.db, g.user["username"], "Revoked access", f"{name} / {key}")
 
 
+def setup_code(uid, name, code):
+    policy = g.db.execute("SELECT requires_otp FROM account_policy WHERE id=?", (uid,)).fetchone()
+    return render_template(
+        "secret.html", token=code, username=name, requires_otp=policy["requires_otp"]
+    )
+
+
 @bp.route("/users/new", methods=["GET", "POST"])
 @bp.route("/users/<uid>", methods=["GET", "POST"])
 @manager_required
 def edit(uid=None):
     row = None
     if uid:
-        row = g.db.execute(
-            """SELECT id,username,manager,enabled,password IS NOT NULL AS enrolled,version
-                              FROM users WHERE id=?""",
-            (uid,),
-        ).fetchone()
+        row = g.db.execute("SELECT * FROM account_policy WHERE id=?", (uid,)).fetchone()
         if not row:
             abort(404)
-    if request.method == "GET":
+    if request.method != "POST":
         apps = g.db.execute(
             """
             SELECT a.*,r.role FROM apps a LEFT JOIN grants r ON r.app_id=a.id AND r.user_id=?
@@ -74,7 +86,7 @@ def edit(uid=None):
         uid, code = create_user(g.db, name)
         audit(g.db, actor, "Created user", name)
         save_grants(uid, name)
-        return render_template("secret.html", token=code, username=name)
+        return setup_code(uid, name, code)
     if request.form.get("version") != str(row["version"]):
         abort(409, "This user changed in another window. Reload before saving.")
     name = row["username"]
@@ -89,7 +101,7 @@ def edit(uid=None):
     elif action == "reset" and row["enabled"]:
         code = reset_user(g.db, uid)
         audit(g.db, actor, "Reset credentials", name)
-        return render_template("secret.html", token=code, username=name)
+        return setup_code(uid, name, code)
     elif action in ("enable", "disable"):
         enabled = int(action == "enable")
         g.db.execute(

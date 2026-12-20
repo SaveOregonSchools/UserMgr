@@ -1,6 +1,6 @@
 # UserMgr
 
-UserMgr is a self-hosted account manager and single sign-on service for web apps on one HTTPS hostname. Each person signs in with a passphrase and authenticator, then sees the applications assigned to them. Managers create accounts, assign per-app roles, approve registrations, reset credentials and end sessions.
+UserMgr is a self-hosted account manager and single sign-on service for web apps on one HTTPS hostname. Everyone signs in with a passphrase. Two-step verification with an authenticator app is optional for regular users and required for UserMgr managers and anyone with an **Admin** role in any app. Managers create accounts, assign per-app roles, approve registrations, reset credentials and end sessions.
 
 Apps can register through an HTTPS API or a manager can add them manually. A reverse proxy checks access on every protected request. Apps can distinguish people and individual logins, enforce roles and check continued access during long operations.
 
@@ -28,7 +28,7 @@ python3.14 -m venv .venv
 
 1. Open [the loopback activation page](https://127.0.0.1:5191/usermgr/activate) in a private browser window. The demo generates a temporary self-signed certificate. A warning is expected only for this disposable local test. Use a trusted certificate in production.
 2. Enter `demo` and the one-time code printed in your terminal. Scan the QR code in your authenticator app and choose a **test** passphrase. Use the manual key if needed.
-3. Open **Documents** and **Reports**. Create a second user with access to only **Reports**. Activate that account in a separate browser profile and verify that only **Reports** appears.
+3. Open **Documents** and **Reports**. Give a second account the **User** role in **Reports** only. Activate it with just a passphrase in a separate browser profile and verify that only **Reports** appears.
 4. Stop the preview with Ctrl+C. It uses a temporary encrypted database and a fresh random key each time. Delete the demo entry from your authenticator when finished.
 
 The demo simulates both apps inside UserMgr. The Linux end-to-end test below exercises the reverse proxy and registration client.
@@ -40,10 +40,12 @@ The demo simulates both apps inside UserMgr. The Linux end-to-end test below exe
 1. Choose **Add an app manually** or **Invite an app**. For an invitation, the app submits its display name, ID and path with a one-use token bound to that ID and path for 15 minutes.
 2. Configure [the Nginx access check](proxy/README.md). Review the registration and approve it. A newly approved app starts with no grants. Before granting access, verify that anonymous requests are blocked and the backend cannot be reached directly.
 3. Open **Users → New user**, enter a username and select each app. Choose **User** or **Admin** for each selected app. App roles are independent of UserMgr administration. Even a UserMgr manager needs an explicit grant to open an app.
-4. Deliver the one-time setup code privately to the verified recipient. They have 24 hours to redeem it at `/usermgr/activate` and 10 minutes after redemption to choose their passphrase and enroll an authenticator. No email provider is required.
-5. Edit the user to change grants, disable access or end sessions. **Reset credentials** ends sessions, invalidates both existing factors and issues a new setup code. Use it if setup was interrupted. Disabled accounts keep their grants. Enabling restores them, so review the selections first.
+4. Deliver the one-time setup code privately to the verified recipient. They have 24 hours to redeem it at `/usermgr/activate` and 10 minutes after redemption to finish setup. Regular users can choose a passphrase alone or add an authenticator. Managers and app admins must add one, including after a reset.
+5. Edit the user to change grants, disable access or end sessions. **Reset credentials** ends sessions, clears the passphrase and any authenticator, and issues a new setup code. Use it if setup was interrupted. Disabled accounts keep their grants. Enabling restores them, so review the selections first.
 
-**Activity** records authentication events, grants, resets and registration changes. **My account** lets a user change their passphrase or sign out on every device. Use the next authenticator code if you have just used one.
+Before granting **Admin** to an existing user who signs in with a passphrase alone, ask them to turn on two-step verification in **My account**. Even a disabled app's **Admin** role requires it. Removing the last privileged role leaves verification on until the user turns it off.
+
+**My account** lets regular users turn two-step verification on or off. Enter the current passphrase and a fresh code from the authenticator being added or removed. Changing a passphrase also requires a fresh code if verification is on. Either change signs out other devices. **Activity** records authentication events, grants, resets and registration changes.
 
 ## Register from an application
 

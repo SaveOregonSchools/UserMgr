@@ -63,6 +63,13 @@ def otp_step(secret, last):
     return None
 
 
+def enrollment_qr(name, secret):
+    uri = pyotp.TOTP(secret).provisioning_uri(name, issuer_name="UserMgr")
+    buf = io.BytesIO()
+    qrcode.make(uri, box_size=5).save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
 def throttle(subject):
     # Record before verification and commit failed attempts. Avoid storing typed names or IPs.
     at = now()
@@ -86,7 +93,7 @@ def failed(subject):
     return render_template(
         "error.html",
         code=401,
-        message="Could not verify your details. Check the code and try again.",
+        message="Check your details and try again. If you use an authenticator, enter a fresh code.",
     ), 401
 
 
@@ -100,13 +107,15 @@ def start_session(uid, *, factor=None):
     )
 
 
-def complete(uid, name, subject):
+def complete(uid, name, subject, *, return_to_account=False):
     g.db.execute("DELETE FROM attempts WHERE subject=?", (subject,))
     g.db.execute("UPDATE users SET last_login=? WHERE id=?", (now(), uid))
     start_session(uid)
     # Only a completed sign-in can distribute a new session to granted apps.
     g.signed_in_uid = uid
     audit(g.db, name, "Signed in")
+    if return_to_account:
+        return redirect(url_for("auth.account"), 303)
     app = request.form.get("app", "")
     if re.fullmatch("[a-z][a-z0-9-]{1,47}", app):
         if current_app.config["APP_PORTS"]:
@@ -121,18 +130,25 @@ def complete(uid, name, subject):
 def login():
     if g.user or g.setup:
         return redirect(url_for("apps.home"), 303)
-    if request.method == "GET":
+    if request.method != "POST":
         return render_template("login.html", app_id=request.args.get("app", ""))
     name = request.form.get("username", "").strip().lower()
     subject = throttle("login/" + name)
-    row = g.db.execute("SELECT * FROM users WHERE username=? AND enabled", (name,)).fetchone()
+    row = g.db.execute(
+        """SELECT u.*,p.requires_otp FROM users u JOIN account_policy p USING(id)
+           WHERE u.username=? AND u.enabled""",
+        (name,),
+    ).fetchone()
     valid = verify_password(row and row["password"], request.form.get("password", ""))
-    if not (valid and row and row["factor"]):
+    if not (valid and row and row["password"]):
         return failed(subject)
-    step = otp_step(row["factor"], row["last_step"])
-    if step is None:
+    if row["factor"]:
+        step = otp_step(row["factor"], row["last_step"])
+        if step is None:
+            return failed(subject)
+        g.db.execute("UPDATE users SET last_step=? WHERE id=?", (step, row["id"]))
+    elif row["requires_otp"]:
         return failed(subject)
-    g.db.execute("UPDATE users SET last_step=? WHERE id=?", (step, row["id"]))
     return complete(row["id"], name, subject)
 
 
@@ -140,7 +156,7 @@ def login():
 def activate():
     if g.user or g.setup:
         return redirect(url_for("apps.home"), 303)
-    if request.method == "GET":
+    if request.method != "POST":
         return render_template("login.html", activate=True)
     name = request.form.get("username", "").strip().lower()
     subject = throttle("activate/" + name)
@@ -164,22 +180,26 @@ def setup():
     if not g.setup:
         return redirect(url_for("auth.activate"), 303)
     name, secret = g.setup["username"], g.setup["setup_secret"]
-    if request.method == "GET":
-        uri = pyotp.TOTP(secret).provisioning_uri(name, issuer_name="UserMgr")
-        buf = io.BytesIO()
-        qrcode.make(uri, box_size=5).save(buf, format="PNG")
-        return render_template("setup.html", qr=base64.b64encode(buf.getvalue()).decode())
+    two_step = g.setup["requires_otp"] or request.args.get("two_step") == "1"
+    if request.method != "POST":
+        if two_step:
+            return render_template("setup.html", secret=secret, qr=enrollment_qr(name, secret))
+        return render_template("setup.html")
     subject = throttle("setup/" + g.setup["id"])
-    step = otp_step(secret, None)
-    if step is None:
-        return failed(subject)
+    step = None
+    if two_step or request.form.get("otp", "").strip():
+        step = otp_step(secret, None)
+        if step is None:
+            return failed(subject)
+    else:
+        secret = ""
     password = new_password(name)
     g.db.execute(
         """UPDATE users SET password=?,factor=?,last_step=?,version=version+1
                   WHERE id=?""",
         (password, secret, step, g.setup["id"]),
     )
-    audit(g.db, name, "Completed enrollment")
+    audit(g.db, name, "Completed enrollment", "Two-step on" if secret else "Two-step off")
     return complete(g.setup["id"], name, subject)
 
 
@@ -204,23 +224,85 @@ def account():
     if not g.user:
         return redirect(url_for("auth.login"), 303)
     uid, name = g.user["id"], g.user["username"]
-    if request.method == "GET":
+    if request.method != "POST":
         return render_template("account.html")
-    if request.form.get("action") == "signout":
+    action = request.form.get("action")
+    if action == "signout":
         g.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         audit(g.db, name, "Signed out everywhere")
         g.new_cookie = ""
         return redirect(url_for("auth.login"), 303)
+    if action == "start_2fa":
+        if g.user["has_otp"] or g.user["requires_otp"]:
+            abort(403)
+        g.db.execute(
+            "INSERT OR REPLACE INTO pending_factors VALUES(?,?,?)",
+            (g.session_id, pyotp.random_base32(), now() + SETUP),
+        )
+        return redirect(url_for("auth.two_step"), 303)
+    if action != "password":
+        abort(400)
     subject = throttle("login/" + name)
     row = g.db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if not verify_password(row["password"], request.form.get("current", "")):
         return failed(subject)
-    step = otp_step(row["factor"], row["last_step"])
-    if step is None:
-        return failed(subject)
+    step = None
+    if row["factor"]:
+        step = otp_step(row["factor"], row["last_step"])
+        if step is None:
+            return failed(subject)
     g.db.execute(
         "UPDATE users SET password=?,last_step=? WHERE id=?", (new_password(name), step, uid)
     )
     g.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
     audit(g.db, name, "Changed passphrase")
     return complete(uid, name, subject)
+
+
+@bp.route("/account/two-step", methods=["GET", "POST"])
+def two_step():
+    if not g.user:
+        return redirect(url_for("auth.login"), 303)
+    if g.user["requires_otp"]:
+        abort(403, "Your role requires two-step verification.")
+    uid, name = g.user["id"], g.user["username"]
+    enabling = not g.user["has_otp"]
+    action = request.form.get("action") if request.method == "POST" else None
+    if action == "cancel":
+        g.db.execute("DELETE FROM pending_factors WHERE session_digest=?", (g.session_id,))
+        return redirect(url_for("auth.account"), 303)
+    if enabling:
+        pending = g.db.execute(
+            "SELECT secret FROM pending_factors WHERE session_digest=? AND expires>?",
+            (g.session_id, now()),
+        ).fetchone()
+        if not pending:
+            abort(409, "Setup expired. Start again from My account.")
+    if request.method != "POST":
+        if enabling:
+            secret = pending["secret"]
+            return render_template("two_step.html", secret=secret, qr=enrollment_qr(name, secret))
+        return render_template("two_step.html")
+
+    if action != ("enable" if enabling else "disable"):
+        abort(409, "Your sign-in settings changed. Return to My account.")
+    subject = throttle("login/" + name)
+    row = g.db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if not verify_password(row["password"], request.form.get("current", "")):
+        return failed(subject)
+    secret = pending["secret"] if enabling else row["factor"]
+    step = otp_step(secret, None if enabling else row["last_step"])
+    if step is None:
+        return failed(subject)
+    g.db.execute(
+        "UPDATE users SET factor=?,last_step=?,version=version+1 WHERE id=?",
+        (secret if enabling else "", step if enabling else None, uid),
+    )
+    # Rotate even this browser's session and revoke all pending setups and app handles.
+    g.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+    audit(
+        g.db,
+        name,
+        "Enabled two-step verification" if enabling else "Disabled two-step verification",
+    )
+    return complete(uid, name, subject, return_to_account=True)

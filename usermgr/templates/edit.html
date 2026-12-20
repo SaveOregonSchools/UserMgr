@@ -9,7 +9,13 @@
   {{ csrf() }}
   {% if person %}<input type="hidden" name="version" value="{{ person.version }}">
   {% else %}<label class="narrow">Username<input name="username" minlength="2" maxlength="80" required autocomplete="off" autocapitalize="none"><small>Use 2–80 characters. Usernames are stored in lowercase.</small></label>{% endif %}
-  <div><h2>Application access</h2><p>Check each app to grant access. An app’s Admin role applies only within that app.</p></div>
+  <div>
+    <h2>Application access</h2>
+    <p>Check each app to grant access. Admin rights apply within that app and require two-step verification for the entire account.</p>
+    {% if person and person.enrolled and not person.has_otp %}
+      <small>This user must turn on two-step verification in My account before you can grant Admin.</small>
+    {% endif %}
+  </div>
   {% for app in apps %}
   <div class="row grant">
     <label class="check"><input type="checkbox" name="grant" value="{{ app.id }}" {% if app.role %}checked{% endif %}><span>{{ app.name }}<small>{{ app.path }}{{ ' · Disabled' if app.status=='disabled' }}</small></span></label>
