@@ -56,6 +56,18 @@ SELECT id, username, manager, enabled, version, password IS NOT NULL AS enrolled
            SELECT 1 FROM grants WHERE user_id=u.id AND role='Admin'
        ) AS requires_otp
 FROM users u;
+-- A verified password alone cannot authorize a request. Keep outstanding
+-- code checks separate from both signed-in and account-setup sessions.
+CREATE TABLE IF NOT EXISTS login_challenges (
+    digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    app_id TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS challenges_by_user ON login_challenges(user_id);
+CREATE INDEX IF NOT EXISTS challenges_by_expiry ON login_challenges(expires);
+CREATE TRIGGER IF NOT EXISTS cancel_login_challenges
+AFTER UPDATE OF password, factor, enabled, manager, version ON users BEGIN
+    DELETE FROM login_challenges WHERE user_id=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS pending_factors (
     session_digest TEXT PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE,
     secret TEXT NOT NULL, expires INTEGER NOT NULL

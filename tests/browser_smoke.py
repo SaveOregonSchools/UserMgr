@@ -57,10 +57,28 @@ def check(browser, code, screenshots):
         assert page.locator("input[name=otp][required]").count() == 1
         assert page.get_by_text("Turn off two-step verification", exact=True).count() == 0
 
+    def sign_in(name, password, factor=None):
+        page.get_by_role("heading", name="Sign in", exact=True).wait_for()
+        assert page.locator("input[name=otp]").count() == 0
+        fill("username", name)
+        fill("password", password)
+        page.get_by_role("button", name="Sign in").click()
+        if factor:
+            page.get_by_role("heading", name="Two-step verification").wait_for()
+            assert page.url == ORIGIN + "/usermgr/login/code"
+            assert page.locator("input[name=username], input[name=password]").count() == 0
+            assert page.locator("input[name=otp][required]").count() == 1
+            save("login-code-mobile" if page.viewport_size["width"] < 720 else "login-code")
+            fill("otp", pyotp.TOTP(factor).at(int(time.time()) + 30))
+            page.get_by_role("button", name="Verify code").click()
+
     page.goto(ORIGIN + "/usermgr/")
     save("login")
     click("Have a setup code? Activate account")
-    enroll("demo", code)
+    password, factor = enroll("demo", code)
+    click("Sign out")
+    sign_in("demo", password, factor)
+    page.get_by_role("heading", name="My apps").wait_for()
     save("home")
     for name in ("Documents", "Reports"):
         click(name)
@@ -109,10 +127,7 @@ def check(browser, code, screenshots):
     click("Sign out everywhere")
     page.get_by_role("heading", name="Sign in").wait_for()
     page.goto(ORIGIN + "/usermgr/launch/documents")
-    fill("username", "sample.user")
-    fill("password", password)
-    fill("otp", pyotp.TOTP(factor).at(int(time.time()) + 30))
-    page.get_by_role("button", name="Sign in").click()
+    sign_in("sample.user", password, factor)
     page.get_by_role("heading", name="Sample application").wait_for()
     assert page.url == ORIGIN + "/documents/"
     page.goto(ORIGIN + "/usermgr/signout")
@@ -123,9 +138,7 @@ def check(browser, code, screenshots):
     click("Have a setup code? Activate account")
     password, _ = enroll("reader", reader_invite, two_step=False)
     click("Sign out")
-    fill("username", "reader")
-    fill("password", password)
-    page.get_by_role("button", name="Sign in").click()
+    sign_in("reader", password)
     page.get_by_text("User access", exact=True).wait_for()
     click("My account")
     assert page.locator("input[name=otp]").count() == 0

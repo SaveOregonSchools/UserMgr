@@ -4,7 +4,9 @@ UserMgr is a self-hosted account manager and single sign-on service for web apps
 
 Apps can register through an HTTPS API or a manager can add them manually. A reverse proxy checks access on every protected request. Apps can distinguish people and individual logins, enforce roles and check continued access during long operations.
 
-[Sign-in screen](docs/screens/login.png) · [My apps](docs/screens/home.png) · [App registry](docs/screens/registry.png) · [User assignments](docs/screens/new-user.png)
+[Sign in](docs/screens/login.png) · [Two-step verification](docs/screens/login-code.png) · [My apps](docs/screens/home.png) · [App registry](docs/screens/registry.png) · [User assignments](docs/screens/new-user.png)
+
+Enter your username and passphrase to sign in. If two-step verification is on, you’ll then have five minutes to enter the six-digit code from your authenticator app. Otherwise, you’ll go straight to your requested app or **My apps**.
 
 ## Try the local demo
 
@@ -96,3 +98,7 @@ python -m proxy.scoped
 ```
 
 The first test checks the proxy configuration with stubs. The second exercises Nginx, SQLCipher, MFA, registration, app cookies and live revalidation over local HTTPS with one stateless test backend and the Flask Reports app. The third checks [launch recovery](docs/integration.md#launch-and-recovery-on-separate-ports) when a new app is added after login or a browser deletes or rejects a cookie.
+
+## License
+
+UserMgr and its Python client are licensed under the [GNU Affero General Public License, version 3.0 only](LICENSE) (`AGPL-3.0-only`).

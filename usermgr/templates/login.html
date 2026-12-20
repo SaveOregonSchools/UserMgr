@@ -2,7 +2,11 @@
 {% block title %}{{ 'Activate account' if activate else 'Sign in' }}{% endblock %}
 {% block body %}
 <h1>{{ 'Activate account' if activate else 'Sign in' }}</h1>
-<p class="lede">{{ 'Enter the setup code from your administrator.' if activate else 'Use your UserMgr account to continue.' }}</p>
+{% if invalid %}
+  <p class="lede" role="alert">Check your username and passphrase and try again.</p>
+{% else %}
+  <p class="lede">{{ 'Enter the setup code from your administrator.' if activate else 'Use your UserMgr account to continue.' }}</p>
+{% endif %}
 <form method="post" class="stack">
   {{ csrf() }}
   <label>Username<input name="username" required autofocus autocomplete="username" maxlength="80" autocapitalize="none"></label>
@@ -11,7 +15,6 @@
   {% else %}
     <input type="hidden" name="app" value="{{ app_id }}">
     <label>Passphrase<input name="password" type="password" required autocomplete="current-password" maxlength="256"></label>
-    {% with optional=true %}{% include "otp.html" %}{% endwith %}
   {% endif %}
   <button>{{ 'Continue' if activate else 'Sign in' }} {{ icon('arrow',18) }}</button>
 </form>

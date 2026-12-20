@@ -123,6 +123,12 @@ def test_upgrade_preserves_existing_sessions_and_legacy_clients(tmp_path, monkey
     token = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
     form = {"csrf": token, "username": "example", "password": password}
     options = {"base_url": ORIGIN, "headers": {"Origin": ORIGIN}}
-    assert client.post(login, data=form, **options).status_code == 401
-    form["otp"] = pyotp.TOTP(factor).now()
-    assert client.post(login, data=form, **options).status_code == 303
+    challenge = client.post(login, data=form, **options)
+    assert challenge.status_code == 303 and challenge.location == "/usermgr/login/code"
+    assert client.get("/usermgr/account", base_url=ORIGIN).status_code == 303
+    page = client.get(challenge.location, base_url=ORIGIN)
+    new_token = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+    assert new_token != token and password not in page.text
+    form = {"csrf": new_token, "otp": pyotp.TOTP(factor).now()}
+    assert client.post(challenge.location, data=form, **options).status_code == 303
+    assert client.get("/usermgr/account", base_url=ORIGIN).status_code == 200

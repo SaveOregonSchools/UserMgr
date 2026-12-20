@@ -1,3 +1,3 @@
 # Keep the client source archive independent of the server and local installations.
 global-exclude *
-include MANIFEST.in pyproject.toml README.md usermgr_client.py
+include LICENSE MANIFEST.in pyproject.toml README.md usermgr_client.py

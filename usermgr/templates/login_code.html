@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Two-step verification{% endblock %}
+{% block body %}
+<h1>Two-step verification</h1>
+<p class="lede">Enter the six-digit code from your authenticator app to finish signing in.</p>
+<form method="post" class="stack">
+  {{ csrf() }}
+  {% if invalid %}<p role="alert">That code didn’t work. Try a fresh code from your app.</p>{% endif %}
+  {% with autofocus=true %}{% include "otp.html" %}{% endwith %}
+  <button>Verify code {{ icon('arrow',18) }}</button>
+  <button class="secondary" name="action" value="cancel" formnovalidate>Back to sign in</button>
+</form>
+{% endblock %}

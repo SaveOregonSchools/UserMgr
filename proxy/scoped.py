@@ -104,15 +104,21 @@ def exercise(store, uid, manager, origin, ports):
         return re.search(rb'name="csrf" value="([^"]+)"', page)[1].decode()
 
     initial = token("/usermgr/login")
-    request(
+    headers, _ = request(
         origin + "/usermgr/login",
         303,
         username="operator",
         password=password,
-        otp=pyotp.TOTP(secret).now(),
         csrf=initial,
     )
+    assert headers["Location"] == "/usermgr/login/code"
+    assert [cookie.path for cookie in jar] == ["/usermgr/"]
+    request(origin + "/usermgr/users", 303)
+    pending = token("/usermgr/login/code")
+    assert pending != initial
+    request(origin + "/usermgr/login/code", 303, otp=pyotp.TOTP(secret).now(), csrf=pending)
     csrf = token("/usermgr/")
+    assert csrf != pending
     # Replace the WSGI app as a restart would, retaining the database and browser.
     os.environ["USERMGR_APP_PORTS"] = json.dumps(ports)
     manager.app = create_app(store, origin)

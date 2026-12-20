@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "usermgr-client"
 version = "1.0.0"
 description = "Standard-library Python client for registering and protecting apps with UserMgr"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = []
 

@@ -110,6 +110,28 @@ def landing(client, app_id):
     return check(client, app_id, path, scoped.value if scoped else "", suffix="")
 
 
+def sign_in(client, password, otp, **fields):
+    first = client.get(UI + "login")
+    assert paths(first) == {UI} and 'name="otp"' not in first.text
+    initial = cookie(client).value
+    challenge = submit(client, "login", username="tester", password=password, **fields)
+    assert challenge.status_code == 303 and challenge.location == UI + "login/code"
+    assert paths(challenge) == {UI}
+    pending = cookie(client).value
+    assert pending != initial
+    # Even a manually forwarded manager cookie cannot authorize an app yet.
+    assert check(client, "reports", "/reports/", pending).status_code == 401
+    assert not paths(client.get(UI + "launch/reports"))
+    page = client.get(challenge.location)
+    assert page.status_code == 200 and 'name="otp"' in page.text
+    assert 'name="password"' not in page.text and password not in page.text
+    assert digest("form/" + pending) in page.text
+    result = submit(client, "login/code", otp=otp)
+    assert result.status_code == 303 and paths(result) == {UI, *PORTS}
+    assert cookie(client).value not in (initial, pending)
+    return result
+
+
 def test_new_app_after_login_uses_the_same_session(signed_in, store, monkeypatch):
     client, _ = signed_in
     original = cookie(client).value
@@ -287,11 +309,7 @@ def test_scoped_login_only_distributes_to_grants_and_logout_resets_recovery(stor
     client.set_cookie(SCOPED_COOKIE, "stale", domain=HOST, path="/documents/", secure=True)
 
     def login(step):
-        client.get(UI + "login")
-        result = submit(
-            client, "login", username="tester", password=password, otp=pyotp.TOTP(factor).at(step)
-        )
-        assert result.status_code == 303
+        sign_in(client, password, pyotp.TOTP(factor).at(step))
         return cookie(client).value
 
     at = now()
@@ -373,16 +391,7 @@ def signed_in(store, monkeypatch):
             db.execute("INSERT INTO grants VALUES(?,?,'User')", (uid, app_id))
         db.execute("UPDATE apps SET status='active'")
     client = scoped_client(store, monkeypatch)
-    assert paths(client.get(UI + "login")) == {UI}
-    response = submit(
-        client,
-        "login",
-        username="tester",
-        password=password,
-        otp=pyotp.TOTP(factor).now(),
-        app="documents",
-    )
-    assert paths(response) == {UI, *PORTS}
+    response = sign_in(client, password, pyotp.TOTP(factor).now(), app="documents")
     return client, response
 
 
