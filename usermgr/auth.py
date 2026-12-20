@@ -11,11 +11,13 @@ from argon2 import PasswordHasher, exceptions
 from flask import Blueprint, abort, current_app, g, redirect, render_template, request, url_for
 
 from . import LIFETIME, SETUP
+from .recheck import valid_app_id
 from .store import Problem, audit, digest, now
 
 bp = Blueprint("auth", __name__, url_prefix="/usermgr")
 hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 DUMMY = hasher.hash(secrets.token_urlsafe(32))
+CODE_TIMEOUT = 5 * 60
 
 
 def manager_required(view):
@@ -71,7 +73,8 @@ def enrollment_qr(name, secret):
 
 
 def throttle(subject):
-    # Record before verification and commit failed attempts. Avoid storing typed names or IPs.
+    # The request's write transaction serializes the check with failed().
+    # A correct password awaiting a code neither counts nor clears failures.
     at = now()
     subject = digest(subject)
     source = digest(request.remote_addr or "unknown")
@@ -83,22 +86,28 @@ def throttle(subject):
     ).fetchone()
     if (counts[0] or 0) >= 8 or (counts[1] or 0) >= 80:
         abort(429, "Too many attempts. Wait 15 minutes before trying again.")
-    g.db.execute("INSERT INTO attempts VALUES(?,?,?)", (at, subject, source))
+    g.attempt_source = source
     return subject
 
 
 def failed(subject):
     g.record_failure = True
+    g.db.execute("INSERT INTO attempts VALUES(?,?,?)", (now(), subject, g.attempt_source))
     audit(g.db, "anonymous", "Authentication failed", subject[:12])
+    if request.endpoint == "auth.login":
+        return render_template("login.html", app_id=login_target(), invalid=True), 401
+    if request.endpoint == "auth.login_code":
+        return render_template("login_code.html", invalid=True), 401
     return render_template(
         "error.html",
         code=401,
-        message="Check your details and try again. If you use an authenticator, enter a fresh code.",
+        message="Check your details and try again.",
     ), 401
 
 
 def start_session(uid, *, factor=None):
     at = now()
+    g.db.execute("DELETE FROM login_challenges WHERE digest=?", (g.session_id,))
     g.db.execute("DELETE FROM sessions WHERE digest=? OR expires<=?", (g.session_id, at))
     g.new_cookie = secrets.token_urlsafe(32)
     g.db.execute(
@@ -107,7 +116,7 @@ def start_session(uid, *, factor=None):
     )
 
 
-def complete(uid, name, subject, *, return_to_account=False):
+def complete(uid, name, subject, *, app="", return_to_account=False):
     g.db.execute("DELETE FROM attempts WHERE subject=?", (subject,))
     g.db.execute("UPDATE users SET last_login=? WHERE id=?", (now(), uid))
     start_session(uid)
@@ -116,8 +125,7 @@ def complete(uid, name, subject, *, return_to_account=False):
     audit(g.db, name, "Signed in")
     if return_to_account:
         return redirect(url_for("auth.account"), 303)
-    app = request.form.get("app", "")
-    if re.fullmatch("[a-z][a-z0-9-]{1,47}", app):
+    if app:
         if current_app.config["APP_PORTS"]:
             # End the form submission on the manager origin before navigating
             # to another port. Keep form-action 'self' for all credentials.
@@ -126,14 +134,20 @@ def complete(uid, name, subject, *, return_to_account=False):
     return redirect(url_for("apps.home"), 303)
 
 
+def login_target():
+    app = request.form.get("app", "") if request.method == "POST" else request.args.get("app", "")
+    return app if valid_app_id(app) else ""
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if g.user or g.setup:
         return redirect(url_for("apps.home"), 303)
     if request.method != "POST":
-        return render_template("login.html", app_id=request.args.get("app", ""))
+        return render_template("login.html", app_id=login_target())
     name = request.form.get("username", "").strip().lower()
     subject = throttle("login/" + name)
+    g.db.execute("DELETE FROM login_challenges WHERE digest=? OR expires<=?", (g.session_id, now()))
     row = g.db.execute(
         """SELECT u.*,p.requires_otp FROM users u JOIN account_policy p USING(id)
            WHERE u.username=? AND u.enabled""",
@@ -143,13 +157,42 @@ def login():
     if not (valid and row and row["password"]):
         return failed(subject)
     if row["factor"]:
-        step = otp_step(row["factor"], row["last_step"])
-        if step is None:
-            return failed(subject)
-        g.db.execute("UPDATE users SET last_step=? WHERE id=?", (step, row["id"]))
-    elif row["requires_otp"]:
+        g.new_cookie = secrets.token_urlsafe(32)
+        g.db.execute(
+            "INSERT INTO login_challenges(digest,user_id,app_id,expires) VALUES(?,?,?,?)",
+            (digest(g.new_cookie), row["id"], login_target(), now() + CODE_TIMEOUT),
+        )
+        return redirect(url_for("auth.login_code"), 303)
+    if row["requires_otp"]:
         return failed(subject)
-    return complete(row["id"], name, subject)
+    return complete(row["id"], name, subject, app=login_target())
+
+
+@bp.route("/login/code", methods=["GET", "POST"])
+def login_code():
+    if g.user or g.setup:
+        return redirect(url_for("apps.home"), 303)
+    row = g.db.execute(
+        """SELECT u.id,u.username,u.factor,u.last_step,c.app_id
+           FROM login_challenges c JOIN users u ON u.id=c.user_id
+           WHERE c.digest=? AND c.expires>? AND u.enabled AND u.factor!=''""",
+        (g.session_id, now()),
+    ).fetchone()
+    if not row:
+        return redirect(url_for("auth.login"), 303)
+    if request.method != "POST":
+        return render_template("login_code.html")
+    if request.form.get("action") == "cancel":
+        g.db.execute("DELETE FROM login_challenges WHERE digest=?", (g.session_id,))
+        g.new_cookie = secrets.token_urlsafe(32)
+        return redirect(url_for("auth.login", app=row["app_id"] or None), 303)
+
+    subject = throttle("login/" + row["username"])
+    step = otp_step(row["factor"], row["last_step"])
+    if step is None:
+        return failed(subject)
+    g.db.execute("UPDATE users SET last_step=? WHERE id=?", (step, row["id"]))
+    return complete(row["id"], row["username"], subject, app=row["app_id"])
 
 
 @bp.route("/activate", methods=["GET", "POST"])
@@ -214,6 +257,7 @@ def confirm_signout():
 def logout():
     if g.user:
         audit(g.db, g.user["username"], "Signed out")
+    g.db.execute("DELETE FROM login_challenges WHERE digest=?", (g.session_id,))
     g.db.execute("DELETE FROM sessions WHERE digest=?", (g.session_id,))
     g.new_cookie = ""
     return redirect(url_for("auth.login"), 303)
@@ -228,6 +272,7 @@ def account():
         return render_template("account.html")
     action = request.form.get("action")
     if action == "signout":
+        g.db.execute("DELETE FROM login_challenges WHERE user_id=?", (uid,))
         g.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         audit(g.db, name, "Signed out everywhere")
         g.new_cookie = ""

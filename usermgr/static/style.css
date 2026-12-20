@@ -19,6 +19,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,s
   outline:3px solid #2d9f86;outline-offset:3px
 }
 p,.lede,small,.note {color:var(--dim)}
+p[role=alert] {color:#96352d}
 small {display:block;margin-top:3px;font-size:.85rem;font-weight:400}
 .lede {margin:10px 0 30px}
 .note {font-size:.9rem;margin-top:18px}

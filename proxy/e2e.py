@@ -52,6 +52,7 @@ def exercise(store):
             request(f"/{app}/", 403)
 
         headers, page = request("/usermgr/login", 200)
+        assert b'name="otp"' not in page
         initial = SimpleCookie(headers["Set-Cookie"])[COOKIE].value
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.decode())[1]
         browser = {"Cookie": f"{COOKIE}={initial}"}
@@ -64,11 +65,18 @@ def exercise(store):
             }
             return request(path, 303, headers, urlencode({"csrf": csrf, **data}, doseq=True))[0]
 
-        headers = submit(
-            "/usermgr/login", username="operator", password=password, otp=pyotp.TOTP(secret).now()
-        )
+        headers = submit("/usermgr/login", username="operator", password=password)
+        assert headers["Location"] == "/usermgr/login/code"
+        pending = SimpleCookie(headers["Set-Cookie"])[COOKIE].value
+        assert pending != initial
+        browser["Cookie"] = f"{COOKIE}={pending}"
+        request("/usermgr/apps", 303, browser)
+        _, page = request("/usermgr/login/code", 200, browser)
+        assert b'name="otp"' in page and b'name="password"' not in page
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page.decode())[1]
+        headers = submit("/usermgr/login/code", otp=pyotp.TOTP(secret).now())
         session = SimpleCookie(headers["Set-Cookie"])[COOKIE]
-        assert session["secure"] and session["httponly"] and session.value != initial
+        assert session["secure"] and session["httponly"] and session.value not in (initial, pending)
         browser["Cookie"] = f"{COOKIE}={session.value}"
         _, page = request("/usermgr/", 200, browser)
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.decode())[1]

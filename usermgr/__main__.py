@@ -57,7 +57,10 @@ def check(store):
 
 
 def invalidate(store):
+    # The operator may be recovering a database from before the first server startup.
+    store.prepare_extensions()
     with store.transaction() as db:
+        db.execute("DELETE FROM login_challenges")
         db.execute("DELETE FROM sessions")
         db.execute("UPDATE users SET invitation=NULL,expires=NULL WHERE invitation IS NOT NULL")
         db.execute("DELETE FROM apps WHERE status='invited'")

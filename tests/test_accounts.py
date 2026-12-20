@@ -16,6 +16,7 @@ from usermgr.store import Problem, Store, digest, keygen, now
 HOST = "test.example"
 ORIGIN = "https://" + HOST
 PREFIX = "/usermgr"
+LOGIN_CODE = "/login/code"
 TWO_STEP = "/account/two-step"
 PASSWORD = "Disposable test passphrase 78! Only"
 
@@ -65,6 +66,21 @@ def enroll(client, name, invitation):
     assert cookie(client) != during
     assert client.get(PREFIX + "/").status_code == 200
     return factor
+
+
+def begin_login(client, name="operator", password=PASSWORD, **extra):
+    page = client.get(PREFIX + "/login")
+    assert 'name="password"' in page.text and 'name="otp"' not in page.text
+    before = cookie(client)
+    response = post(client, "/login", username=name, password=password, **extra)
+    assert response.status_code == 303 and response.location == PREFIX + LOGIN_CODE
+    assert cookie(client) != before
+    prompt = client.get(response.location)
+    assert prompt.status_code == 200 and 'name="otp"' in prompt.text
+    assert 'name="password"' not in prompt.text and password not in prompt.text
+    assert digest("form/" + cookie(client)) in prompt.text
+    assert "no-store" in prompt.headers["Cache-Control"]
+    return cookie(client)
 
 
 @pytest.fixture
@@ -187,16 +203,20 @@ def test_mfa_replay_login_change_and_logout(site, monkeypatch):
     other.get(PREFIX + "/login")
     monkeypatch.setattr(auth, "now", lambda: step * 30)
     fields = {"username": "operator", "password": PASSWORD}
-    assert post(other, "/login", **fields, otp=totp.at(step * 30)).status_code == 401
-    assert post(other, "/login", **fields, otp="").status_code == 401
+    for name in ("operator", "unknown"):
+        denied = post(other, "/login", username=name, password="incorrect")
+        assert denied.status_code == 401 and 'name="otp"' not in denied.text
+    pending = begin_login(other, app="//other.test")
+    for code in (totp.at(step * 30), ""):
+        retry = post(other, LOGIN_CODE, otp=code)
+        assert retry.status_code == 401 and 'name="otp"' in retry.text
+        assert PASSWORD not in retry.text and 'name="password"' not in retry.text
     step += 1
-    code = totp.at(step * 30)
-    assert (
-        post(other, "/login", username="operator", password="incorrect", otp=code).status_code
-        == 401
-    )
-    assert post(other, "/login", **fields, otp=code, app="//other.test").location == PREFIX + "/"
+    assert post(other, LOGIN_CODE, otp=totp.at(step * 30)).location == PREFIX + "/"
+    assert cookie(other) != pending
     assert other.get(PREFIX + "/users").status_code == 200
+    waiting = site.app.test_client()
+    begin_login(waiting)
     step += 1
     fresh = PASSWORD + " updated"
     assert (
@@ -212,18 +232,95 @@ def test_mfa_replay_login_change_and_logout(site, monkeypatch):
         == 303
     )
     assert other.get(PREFIX + "/users").status_code == 303
+    assert waiting.get(PREFIX + LOGIN_CODE).location == PREFIX + "/login"
     session = cookie(client)
     assert post(client, "/logout").status_code == 303
     client.set_cookie(COOKIE, session, domain=HOST)
     assert client.get(PREFIX + "/users").status_code == 303
     step += 1
     assert post(client, "/login", **fields, otp=totp.at(step * 30)).status_code == 401
-    assert (
-        post(
-            client, "/login", username="operator", password=fresh, otp=totp.at(step * 30)
-        ).status_code
-        == 303
-    )
+    begin_login(client, password=fresh)
+    assert post(client, LOGIN_CODE, otp=totp.at(step * 30)).status_code == 303
+
+
+def test_code_prompt_is_bound_to_browser_and_original_app(site):
+    totp = pyotp.TOTP(enroll(site.client, "operator", site.invitation))
+    with site.store.transaction() as db:
+        reserve(db, "reports", "/reports/", "Reports")
+        db.execute("UPDATE apps SET status='active'")
+        db.execute("INSERT INTO grants VALUES(?,'reports','Admin')", (site.uid,))
+    browser = site.app.test_client()
+    assert browser.get(PREFIX + LOGIN_CODE).location == PREFIX + "/login"
+    old_csrf = digest("form/" + cookie(browser))
+    code = totp.at(now() + 30)
+    pending = begin_login(browser, app="reports", otp=code)
+    assert browser.head(PREFIX + LOGIN_CODE).status_code == 200
+    assert browser.get(PREFIX + "/account").location == PREFIX + "/login"
+    assert browser.get(PREFIX + "/users").location == PREFIX + "/login"
+    route = "/internal/check/reports"
+    headers = {"X-Original-URI": "/reports/"}
+    assert browser.get(route, headers=headers).status_code == 401
+    assert post(browser, LOGIN_CODE, csrf=old_csrf, otp=code).status_code == 403
+    other = site.app.test_client()
+    other.get(PREFIX + "/login")
+    assert post(other, LOGIN_CODE, otp=code).location == PREFIX + "/login"
+    with site.store.transaction() as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        assert db.execute("SELECT count(*) FROM login_challenges").fetchone()[0] == 1
+
+    # A fresh worker must use only the original identity and destination.
+    restarted = create_app(site.store, ORIGIN)
+    restarted.config.update(TESTING=True, SERVER_NAME=HOST, PREFERRED_URL_SCHEME="https")
+    browser.application = restarted
+    success = post(browser, LOGIN_CODE, otp=code, username="another", app="another")
+    assert success.location == PREFIX + "/launch/reports"
+    assert browser.get(route, headers=headers).headers["X-UserMgr-Id"] == site.uid
+    other.set_cookie(COOKIE, pending, domain=HOST)
+    assert other.get(PREFIX + LOGIN_CODE).location == PREFIX + "/login"
+    assert other.get(route, headers=headers).status_code == 401
+
+
+def test_challenge_expires_or_can_be_canceled(site, monkeypatch):
+    totp = pyotp.TOTP(enroll(site.client, "operator", site.invitation))
+    at = now()
+    monkeypatch.setattr(auth, "now", lambda: at)
+    browser = site.app.test_client()
+    canceled = begin_login(browser, app="reports")
+    assert post(browser, LOGIN_CODE, action="cancel").location == PREFIX + "/login?app=reports"
+    browser.set_cookie(COOKIE, canceled, domain=HOST)
+    code = totp.at(at + 30)
+    assert post(browser, LOGIN_CODE, otp=code).location == PREFIX + "/login"
+    begin_login(browser)
+    with site.store.transaction() as db:
+        assert db.execute("SELECT expires FROM login_challenges").fetchone()[0] == at + 300
+    at += 300
+    assert post(browser, LOGIN_CODE, otp=totp.at(at)).location == PREFIX + "/login"
+    assert browser.get(PREFIX + "/users").location == PREFIX + "/login"
+
+
+def test_restart_with_correct_password_does_not_clear_failed_code_attempts(site):
+    enroll(site.client, "operator", site.invitation)
+    for _ in range(2):
+        browser = site.app.test_client()
+        begin_login(browser)
+        for _ in range(4):
+            assert post(browser, LOGIN_CODE, otp="bad").status_code == 401
+    assert post(browser, LOGIN_CODE, otp="bad").status_code == 429
+
+
+def test_restarting_sign_in_supersedes_previous_challenge(site):
+    enroll(site.client, "operator", site.invitation)
+    browser = site.app.test_client()
+    previous = begin_login(browser)
+    current = begin_login(browser)
+    assert current != previous
+    with site.store.transaction() as db:
+        rows = db.execute("SELECT digest FROM login_challenges").fetchall()
+        assert [row[0] for row in rows] == [digest(current)]
+    assert post(browser, "/logout").status_code == 303
+    for stale in (previous, current):
+        browser.set_cookie(COOKIE, stale, domain=HOST)
+        assert browser.get(PREFIX + LOGIN_CODE).location == PREFIX + "/login"
 
 
 def test_rate_limits_persist_across_sessions(site):
@@ -323,13 +420,43 @@ def test_new_admin_grant_during_setup_requires_codes_even_after_reset(site, pend
         post(member, "/account", **fields, action="password", current=PASSWORD).status_code == 401
     )
     other = site.app.test_client()
-    other.get(PREFIX + "/login")
-    login = post(other, "/login", username="member", password=PASSWORD, app="reports")
-    assert login.status_code == 401
+    begin_login(other, "member", app="reports")
+    assert other.get(PREFIX + "/launch/reports").location == PREFIX + "/login?app=reports"
     invite = secret(post(site.client, edit, action="reset", version=3))
+    assert other.get(PREFIX + LOGIN_CODE).location == PREFIX + "/login"
     setup = begin_setup(member, "member", invite)
     assert b"data:image/png;base64" in setup.data
     assert post(member, "/setup", **fields, otp="").status_code == 401
+
+
+@pytest.mark.parametrize("action", ["revoke", "disable", "save", "signout", "invalidate"])
+def test_account_and_grant_changes_invalidate_pending_sign_in(site, pending_member, action):
+    member, uid = pending_member
+    page = member.get(PREFIX + "/setup?two_step=1")
+    totp = pyotp.TOTP(re.search(r'id="factor">([^<]+)', page.text)[1])
+    assert (
+        post(member, "/setup", password=PASSWORD, repeat=PASSWORD, otp=totp.now()).status_code
+        == 303
+    )
+    other = site.app.test_client()
+    begin_login(other, "member")
+    if action == "signout":
+        assert post(member, "/account", action="signout").status_code == 303
+    elif action == "invalidate":
+        invalidate(site.store)
+    else:
+        # Saving here grants Admin to a user who began signing in as a regular user.
+        changed = post(
+            site.client,
+            "/users/" + uid,
+            action=action,
+            version=2,
+            grant="reports",
+            role_reports="Admin",
+        )
+        assert changed.status_code == 303
+    assert post(other, LOGIN_CODE, otp=totp.at(now() + 30)).location == PREFIX + "/login"
+    assert other.get(PREFIX + "/account").location == PREFIX + "/login"
 
 
 @pytest.mark.parametrize("promotion", ["manager", "app_admin"])
@@ -494,12 +621,12 @@ def test_optional_two_step_changes_reauthenticate_and_rotate_sessions(
     enabled = cookie(member)
     assert enabled != before
     assert other.get(PREFIX + "/").location == PREFIX + "/login"
-    assert post(other, "/login", **login).status_code == 401
-    assert post(other, "/login", **login, otp=code).status_code == 401
+    begin_login(other, "member")
+    assert post(other, LOGIN_CODE, otp=code).status_code == 401
     assert post(member, "/account", action="start_2fa").status_code == 403
     assert totp.secret not in member.get(PREFIX + TWO_STEP).text
     at += 30
-    assert post(other, "/login", **login, otp=totp.at(at)).status_code == 303
+    assert post(other, LOGIN_CODE, otp=totp.at(at)).status_code == 303
     assert (
         post(member, TWO_STEP, action="disable", current=PASSWORD, otp=totp.at(at)).status_code
         == 401
