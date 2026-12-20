@@ -149,25 +149,21 @@ def create_app(store=None, origin=None):
 
     @app.after_request
     def finish(response):
-        paths = ["/usermgr/"] if ports else ["/"]
-        issue_cookie = response.status_code < 400 and "new_cookie" in g
-        # Never send an anonymous form cookie or a setup session to an app.
-        # A blank value expires every scoped copy at sign-out.
-        if (
-            ports
-            and issue_cookie
-            and (
-                not g.new_cookie
-                or (
-                    request.method == "POST"
-                    and g.db.execute(
-                        "SELECT 1 FROM sessions WHERE digest=? AND setup_secret IS NULL",
-                        (digest(g.new_cookie),),
-                    ).fetchone()
-                )
-            )
-        ):
-            paths.extend(ports)
+        cookies = {}
+        if response.status_code < 400:
+            if "new_cookie" in g:
+                cookies["/usermgr/" if ports else "/"] = g.new_cookie
+                if ports and not g.new_cookie:
+                    cookies.update(dict.fromkeys(ports, ""))  # Clear all configured scopes.
+                elif ports and "signed_in_uid" in g:
+                    # Clear any previous login's copies on unassigned paths.
+                    allowed = {app["path"] for app in apps.assigned_apps(g.signed_in_uid)}
+                    for path in ports:
+                        cookies[path] = g.new_cookie if path in allowed else ""
+            elif ports and "launch_path" in g:
+                # The launch view verified this login and the current grant.
+                # Reuse the very same cookie without rotating the login or its expiry.
+                cookies[g.launch_path] = request.cookies[cookie_name]
         if "db" in g and g.db.in_transaction:
             if response.status_code < 400 or (
                 g.get("record_failure") and response.status_code in (401, 403)
@@ -175,17 +171,16 @@ def create_app(store=None, origin=None):
                 g.db.commit()
             else:
                 g.db.rollback()
-        if issue_cookie:
-            for path in paths:
-                response.set_cookie(
-                    cookie_name,
-                    g.new_cookie,
-                    path=path,
-                    secure=True,
-                    httponly=True,
-                    samesite="Lax",
-                    max_age=0 if not g.new_cookie else None,
-                )
+        for path, value in cookies.items():
+            response.set_cookie(
+                cookie_name,
+                value,
+                path=path,
+                secure=True,
+                httponly=True,
+                samesite="Lax",
+                max_age=0 if not value else None,
+            )
         response.headers.update(
             {
                 "Cache-Control": "private, no-store",

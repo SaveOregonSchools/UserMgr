@@ -53,6 +53,14 @@ def authorize():
 
 The parser validates fields. The restricted proxy connection establishes who supplied them. Never treat a submitted session ID as proof of sign-in. Restrict sensitive routes on the server, including exports, background operations and direct file URLs. Return 403 for insufficient roles. Preserve API errors and direct anonymous browser navigations to the manager's `/usermgr/launch/reports`. A protected app must deny access on missing configuration, missing identity or authorization failure.
 
+### Launch and recovery on separate ports
+
+Use the existing launch URL for browser navigation when the app has no session cookie. A valid manager session with an approved grant can open a newly configured app or replace a deleted path cookie without signing in again. UserMgr also repairs the cookie on the post-login handoff. No new client, headers, query parameters or app-side retry logic are required. Single-origin installations retain their root cookie and normal launch redirect.
+
+Protect the app root itself. Forward the exact original URI, including the trailing slash, and the browser cookie to the internal authorization check. Its success confirms cookie delivery. If an automatic launch remains unconfirmed, UserMgr shows a manual **Try again** link on a subsequent launch for that login and app. See [troubleshooting](operations.md#troubleshooting-a-new-app).
+
+A direct API request with no app cookie gets 401, including before the first launch after a new grant. A recognized login with insufficient permission gets 403. At sign-in unassigned paths now receive cookie deletions, so an unassigned app's API may see 401 where it previously saw 403. Keep both responses denied. Never automatically redirect API requests or retry a denied write.
+
 ### Sessions, preferences and account links
 
 - Keep durable preferences and ownership under the verified UUID. If importing historical work, verify each link and retain unresolved records privately. Never infer ownership from just a name or a numeric ID.
@@ -110,4 +118,4 @@ gunicorn --bind 127.0.0.1:7002 'examples.flask_app:configured_app()'
 
 ## Upgrade existing apps
 
-Update the manager first and retain the existing database and key. On startup the server adds an encrypted table, index and triggers to the version 1 schema. Existing users, grants and sign-ins are preserved. See [upgrade and rollback](operations.md#upgrade-and-rollback). Then update the proxy to forward the fourth header on the app routes that need it. Existing stateless apps can continue using `trusted_identity(headers, app_id)` with three headers and no recheck key. Stateful apps must require `trusted_session` and reject a missing session header.
+Update the manager first and retain the existing database and key. Startup adds session binding and launch tracking tables, indexes and triggers to the version 1 schema as needed. Existing users, grants and sign-ins are preserved. See [upgrade and rollback](operations.md#upgrade-and-rollback). Existing stateless apps can continue using `trusted_identity(headers, app_id)` with three headers. Stateful apps must receive the fourth header, use `trusted_session` and reject a missing session header. Only apps making live checks need a recheck key.

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Open {{ name }}{% endblock %}
+{% block body %}
+<h1>Open {{ name }}</h1>
+<p class="lede">You're signed in. UserMgr couldn't confirm that {{ name }} opened.</p>
+<div class="card stack">
+  <h2>Check your cookie settings</h2>
+  <p>If your browser blocks cookies for this site, allow them and reload this page. Then try again. If you keep returning here, ask your administrator to check the application connection.</p>
+  <div class="actions">
+    <a class="button" href="{{ target }}">Try again {{ icon('arrow',16) }}</a>
+    <a class="button secondary" href="{{ url_for('apps.home') }}">My apps</a>
+  </div>
+</div>
+{% endblock %}

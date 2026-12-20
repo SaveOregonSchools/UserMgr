@@ -55,6 +55,20 @@ CREATE TABLE IF NOT EXISTS app_sessions (
     FOREIGN KEY(user_id, app_id) REFERENCES grants(user_id, app_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS grant_sessions ON app_sessions(app_id, user_id);
+-- One outstanding automatic launch per login and app, even across workers.
+-- A rejected cookie must not also erase the evidence of a previous attempt.
+CREATE TABLE IF NOT EXISTS pending_launches (
+    session_digest TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    PRIMARY KEY(session_digest, app_id),
+    FOREIGN KEY(user_id, app_id) REFERENCES grants(user_id, app_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS grant_launches ON pending_launches(app_id, user_id);
+CREATE TRIGGER IF NOT EXISTS reset_pending_launches AFTER UPDATE OF status ON apps
+WHEN NEW.status != 'active' BEGIN
+    DELETE FROM pending_launches WHERE app_id=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS reset_role_sessions AFTER UPDATE OF role ON grants
 WHEN OLD.role != NEW.role BEGIN
     DELETE FROM app_sessions WHERE app_id=OLD.app_id AND user_id=OLD.user_id;

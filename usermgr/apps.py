@@ -161,19 +161,23 @@ def home():
         return redirect(url_for("auth.setup"), 303)
     if not g.user:
         return redirect(url_for("auth.login"), 303)
+    return render_template("home.html", apps=assigned_apps(g.user["id"]))
+
+
+def assigned_apps(uid):
     apps = g.db.execute(
         """SELECT a.*,r.role FROM grants r JOIN apps a ON a.id=r.app_id
                           WHERE r.user_id=? AND a.status='active' ORDER BY a.name COLLATE NOCASE""",
-        (g.user["id"],),
+        (uid,),
     ).fetchall()
-    return render_template("home.html", apps=[app for app in apps if configured(app["path"])])
+    return [app for app in apps if configured(app["path"])]
 
 
 def grant(app_id):
     if not g.user:
         return None
     access = g.db.execute(
-        """SELECT a.path,r.role FROM grants r JOIN apps a ON a.id=r.app_id
+        """SELECT a.path,a.name,r.role FROM grants r JOIN apps a ON a.id=r.app_id
                            WHERE user_id=? AND a.id=? AND a.status='active'""",
         (g.user["id"], app_id),
     ).fetchone()
@@ -190,8 +194,20 @@ def launch(app_id):
     path = access["path"]
     ports = current_app.config["APP_PORTS"]
     if ports:
+        if request.method == "HEAD":
+            return "", 204
         host = urlsplit(current_app.config["ORIGIN"]).hostname
         target = f"https://{host}:{ports[path]}{path}"
+        # An app path cookie is invisible here. Repair just this path on each
+        # authorized launch. Bound automatic navigation independently of cookies.
+        g.launch_path = path
+        attempt = g.db.execute(
+            """INSERT INTO pending_launches(session_digest,user_id,app_id) VALUES(?,?,?)
+               ON CONFLICT(session_digest,app_id) DO NOTHING""",
+            (g.session_id, g.user["id"], app_id),
+        )
+        if not attempt.rowcount:
+            return render_template("launch_retry.html", name=access["name"], target=target)
         if request.args.get("handoff") == "1":
             return render_template_string(
                 """<!doctype html>
@@ -224,6 +240,13 @@ def check(app_id):
     access = grant(app_id)
     if not access:
         return "", 403
+    if current_app.config["APP_PORTS"] and uri == access["path"]:
+        # Only the authorized landing request confirms delivery. An unrelated
+        # asset, a background recheck or another login must not reset the guard.
+        g.db.execute(
+            "DELETE FROM pending_launches WHERE session_digest=? AND app_id=?",
+            (g.session_id, app_id),
+        )
     return (
         "",
         204,
