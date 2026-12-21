@@ -395,6 +395,21 @@ def signed_in(store, monkeypatch):
     return client, response
 
 
+def test_tab_setting_only_changes_app_links(signed_in):
+    client, _ = signed_in
+    session = cookie(client).value
+    home = client.get(UI).text
+    assert home.count('target="_blank"') == home.count('rel="noopener"') == 2
+    for app_id in ("documents", "reports"):
+        assert f'href="{UI}launch/{app_id}"' in home
+    saved = submit(client, "account", action="preferences")
+    assert saved.status_code == 303 and not paths(saved)
+    assert 'target="_blank"' not in client.get(UI).text
+    assert all(cookie(client, path).value == session for path in (UI, *PORTS))
+    assert client.get(UI + "launch/reports").location == f"https://{HOST}:9442/reports/"
+    assert landing(client, "reports").status_code == 204
+
+
 def test_scoped_sso_and_revocation(signed_in, store):
     client, response = signed_in
     session = cookie(client).value

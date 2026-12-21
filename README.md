@@ -4,9 +4,11 @@ UserMgr is a self-hosted account manager and single sign-on service for web apps
 
 Apps can register through an HTTPS API or a manager can add them manually. A reverse proxy checks access on every protected request. Apps can distinguish people and individual logins, enforce roles and check continued access during long operations.
 
-[Sign in](docs/screens/login.png) · [Two-step verification](docs/screens/login-code.png) · [My apps](docs/screens/home.png) · [App registry](docs/screens/registry.png) · [User assignments](docs/screens/new-user.png)
+[Sign in](docs/screens/login.png) · [Two-step verification](docs/screens/login-code.png) · [My apps](docs/screens/home.png) · [My account](docs/screens/account.png) · [App registry](docs/screens/registry.png) · [User assignments](docs/screens/new-user.png)
 
 Enter your username and passphrase to sign in. If two-step verification is on, you’ll then have five minutes to enter the six-digit code from your authenticator app. Otherwise, you’ll go straight to your requested app or **My apps**.
+
+Selecting an app in **My apps** opens it in a new tab by default. To use the current tab, go to **My account**, uncheck **Open registered apps in new browser tabs** and select **Save preferences**. Your choice applies across devices.
 
 ## Try the local demo
 

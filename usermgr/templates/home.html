@@ -5,8 +5,8 @@
 {% if apps %}
 <div class="tiles">
 {% for app in apps %}
-<a class="card tile" href="{{ url_for('apps.launch', app_id=app.id) }}">
-  <div class="row"><span class="appmark">{{ icon('apps',24) }}</span>{{ icon('open') }}</div>
+<a class="card tile" href="{{ url_for('apps.launch', app_id=app.id) }}"{% if new_tabs %} target="_blank" rel="noopener" title="Opens in a new tab"{% endif %}>
+  <div class="row"><span class="appmark">{{ icon('apps',24) }}</span>{{ icon('open' if new_tabs else 'arrow') }}</div>
   <h2>{{ app.name }}</h2><small>{{ app.role }} access</small>
 </a>
 {% endfor %}

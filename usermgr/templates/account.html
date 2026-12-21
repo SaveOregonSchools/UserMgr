@@ -2,6 +2,20 @@
 {% block title %}My account{% endblock %}
 {% block body %}
 <h1>My account</h1><p class="lede">Signed in as <strong>{{ g.user.username }}</strong></p>
+<form class="card row preferences" method="post" action="{{ url_for('auth.account') }}">
+  {{ csrf() }}
+  <div>
+    <h2>App preferences</h2>
+    <label class="check">
+      <input type="checkbox" name="open_apps_in_new_tabs"{% if new_tabs %} checked{% endif %}>
+      Open registered apps in new browser tabs
+    </label>
+  </div>
+  <div class="actions">
+    {% if request.args.get('saved') == 'preferences' %}<span class="badge active" role="status">Preferences saved</span>{% endif %}
+    <button name="action" value="preferences">Save preferences</button>
+  </div>
+</form>
 <div class="two">
 <form class="card stack" method="post">{{ csrf() }}
   <h2>Change passphrase</h2>

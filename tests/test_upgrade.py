@@ -92,6 +92,8 @@ def test_upgrade_preserves_existing_sessions_and_legacy_clients(tmp_path, monkey
         app = create_app(store, ORIGIN)
         client = app.test_client()
         client.set_cookie(COOKIE, raw, domain="example.test", secure=True)
+        home = client.get("/usermgr/", base_url=ORIGIN)
+        assert 'href="/usermgr/launch/reports"' in home.text and 'target="_blank"' in home.text
         result = client.get(
             "/internal/check/reports", base_url=ORIGIN, headers={"X-Original-URI": "/reports/"}
         )
