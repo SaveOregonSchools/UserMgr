@@ -351,6 +351,46 @@ def pending_member(site):
     return member, uid
 
 
+def test_app_tab_preference_follows_the_account(site, pending_member):
+    member, _ = pending_member
+    assert post(member, "/setup", password=PASSWORD, repeat=PASSWORD).status_code == 303
+    account = PREFIX + "/account"
+    checked = 'name="open_apps_in_new_tabs" checked'
+    launch = 'href="/usermgr/launch/reports"'
+    assert checked in member.get(account).text
+    home = member.get(PREFIX + "/").text
+    assert launch in home and home.count('target="_blank"') == 1
+    assert 'rel="noopener"' in home
+    assert 'target="_blank"' not in site.client.get(PREFIX + "/").text
+
+    session = cookie(member)
+    assert post(member, "/account", action="preferences", csrf="bad").status_code == 403
+    assert checked in member.get(account).text
+    # A submitted user ID cannot change another account's preference.
+    saved = post(member, "/account", action="preferences", user_id=site.uid)
+    assert saved.status_code == 303 and "Preferences saved" in member.get(saved.location).text
+    assert cookie(member) == session and checked in site.client.get(account).text
+    assert checked not in member.get(account).text
+    home = member.get(PREFIX + "/").text
+    assert launch in home and 'target="_blank"' not in home
+    assert member.get(PREFIX + "/launch/reports").location == "/reports/"
+    assert member.get(PREFIX + "/launch/documents").status_code == 403
+
+    # Sign in on a second browser after a restart. Both sessions share the preference.
+    restarted = create_app(site.store, ORIGIN)
+    restarted.config.update(TESTING=True, SERVER_NAME=HOST, PREFERRED_URL_SCHEME="https")
+    other = restarted.test_client()
+    other.get(PREFIX + "/login")
+    assert post(other, "/account", action="preferences").location == PREFIX + "/login"
+    assert post(other, "/login", username="member", password=PASSWORD).status_code == 303
+    assert checked not in other.get(account).text
+    assert 'target="_blank"' not in other.get(PREFIX + "/").text
+    result = post(other, "/account", action="preferences", open_apps_in_new_tabs="on")
+    assert result.status_code == 303
+    assert checked in member.get(account).text
+    assert 'target="_blank"' in member.get(PREFIX + "/").text
+
+
 def test_passphrase_only_login_and_change(site, pending_member):
     member, uid = pending_member
     fields = {"password": PASSWORD, "repeat": PASSWORD}

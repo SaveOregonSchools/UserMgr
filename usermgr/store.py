@@ -56,6 +56,10 @@ SELECT id, username, manager, enabled, version, password IS NOT NULL AS enrolled
            SELECT 1 FROM grants WHERE user_id=u.id AND role='Admin'
        ) AS requires_otp
 FROM users u;
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    open_apps_in_new_tabs INTEGER NOT NULL CHECK (open_apps_in_new_tabs IN (0, 1))
+);
 -- A verified password alone cannot authorize a request. Keep outstanding
 -- code checks separate from both signed-in and account-setup sessions.
 CREATE TABLE IF NOT EXISTS login_challenges (
@@ -117,6 +121,14 @@ def digest(value):
 
 def now():
     return int(time.time())
+
+
+def apps_in_new_tabs(db, uid):
+    # Both existing and new accounts use the default until they save a preference.
+    row = db.execute(
+        "SELECT open_apps_in_new_tabs FROM user_preferences WHERE user_id=?", (uid,)
+    ).fetchone()
+    return row is None or bool(row[0])
 
 
 def audit(db, actor, event, target=""):

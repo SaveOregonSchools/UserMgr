@@ -18,7 +18,7 @@ from flask import (
 
 from .auth import manager_required
 from .recheck import active_path, session_handle, valid_app_id
-from .store import Problem, audit, digest, now
+from .store import Problem, apps_in_new_tabs, audit, digest, now
 
 bp = Blueprint("apps", __name__)
 TOKEN_TTL = 900
@@ -161,7 +161,10 @@ def home():
         return redirect(url_for("auth.setup"), 303)
     if not g.user:
         return redirect(url_for("auth.login"), 303)
-    return render_template("home.html", apps=assigned_apps(g.user["id"]))
+    uid = g.user["id"]
+    return render_template(
+        "home.html", apps=assigned_apps(uid), new_tabs=apps_in_new_tabs(g.db, uid)
+    )
 
 
 def assigned_apps(uid):

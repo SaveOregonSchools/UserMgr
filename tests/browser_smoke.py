@@ -17,8 +17,8 @@ from usermgr.demo import ORIGIN, PORT, make_demo
 
 def check(browser, code, screenshots):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850})
+    context.set_default_timeout(4500)
     page = context.new_page()
-    page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
@@ -57,6 +57,43 @@ def check(browser, code, screenshots):
         assert page.locator("input[name=otp][required]").count() == 1
         assert page.get_by_text("Turn off two-step verification", exact=True).count() == 0
 
+    def open_app_tab(name):
+        with context.expect_page() as opened:
+            click(name)
+        tab = opened.value
+        tab.get_by_role("heading", name="Sample application").wait_for()
+        assert tab.url == f"{ORIGIN}/{name.lower()}/"
+        assert tab.evaluate("window.opener === null")
+        assert page.url == ORIGIN + "/usermgr/"
+        assert page.get_by_role("heading", name="My apps").is_visible()
+        tab.get_by_text("Return to my apps", exact=True).click()
+        tab.get_by_role("heading", name="My apps").wait_for()
+        tab.close()
+        assert context.pages == [page]
+
+    def set_app_tabs(enabled):
+        check_required()
+        option = page.get_by_role("checkbox", name="Open registered apps in new browser tabs")
+        assert option.is_checked() != enabled
+        if not enabled:
+            save("account" if page.viewport_size["width"] >= 720 else "account-admin-mobile")
+        option.set_checked(enabled)
+        page.get_by_role("button", name="Save preferences").click()
+        page.get_by_text("Preferences saved", exact=True).wait_for()
+        page.reload()
+        assert option.is_checked() == enabled
+        click("My apps")
+        page.get_by_role("heading", name="My apps").wait_for()
+        assert context.pages == [page]
+
+    def check_tab_preference():
+        set_app_tabs(False)
+        click("Documents")
+        page.get_by_role("heading", name="Sample application").wait_for()
+        assert page.url == ORIGIN + "/documents/" and context.pages == [page]
+        click("Return to my apps")
+        set_app_tabs(True)
+
     def sign_in(name, password, factor=None):
         page.get_by_role("heading", name="Sign in", exact=True).wait_for()
         assert page.locator("input[name=otp]").count() == 0
@@ -81,8 +118,9 @@ def check(browser, code, screenshots):
     page.get_by_role("heading", name="My apps").wait_for()
     save("home")
     for name in ("Documents", "Reports"):
-        click(name)
-        click("Return to my apps")
+        open_app_tab(name)
+    check_tab_preference()
+    open_app_tab("Reports")
     check_required()
     click("App registry")
     click("Add an app manually")
@@ -122,7 +160,8 @@ def check(browser, code, screenshots):
     assert page.get_by_text("Admin access").count() == 1
     assert page.get_by_text("App registry").count() == 0
     save("member-mobile")
-    click("Documents")
+    open_app_tab("Documents")
+    check_tab_preference()
     check_required()
     click("Sign out everywhere")
     page.get_by_role("heading", name="Sign in").wait_for()

@@ -12,7 +12,7 @@ from flask import Blueprint, abort, current_app, g, redirect, render_template, r
 
 from . import LIFETIME, SETUP
 from .recheck import valid_app_id
-from .store import Problem, audit, digest, now
+from .store import Problem, apps_in_new_tabs, audit, digest, now
 
 bp = Blueprint("auth", __name__, url_prefix="/usermgr")
 hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
@@ -269,8 +269,15 @@ def account():
         return redirect(url_for("auth.login"), 303)
     uid, name = g.user["id"], g.user["username"]
     if request.method != "POST":
-        return render_template("account.html")
+        return render_template("account.html", new_tabs=apps_in_new_tabs(g.db, uid))
     action = request.form.get("action")
+    if action == "preferences":
+        g.db.execute(
+            """INSERT INTO user_preferences(user_id,open_apps_in_new_tabs) VALUES(?,?)
+               ON CONFLICT(user_id) DO UPDATE SET open_apps_in_new_tabs=excluded.open_apps_in_new_tabs""",
+            (uid, "open_apps_in_new_tabs" in request.form),
+        )
+        return redirect(url_for("auth.account", saved="preferences"), 303)
     if action == "signout":
         g.db.execute("DELETE FROM login_challenges WHERE user_id=?", (uid,))
         g.db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))

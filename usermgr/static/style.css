@@ -111,6 +111,8 @@ td:last-child a {white-space:nowrap}
 .invited,.pending {background:#fff3d9;color:#775418}
 .grant {border-top:1px solid var(--line);padding-top:18px}
 .check {cursor:pointer}
+.preferences {margin-bottom:18px}
+.preferences h2 {margin-bottom:12px}
 .grant select {min-width:116px}
 @media(max-width:940px) {
   .shell {grid-template-columns:202px minmax(0,1fr)}
